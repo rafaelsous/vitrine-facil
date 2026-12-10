@@ -174,6 +174,46 @@ npm run test:watch  # testes em modo observação
 npm run test:coverage
 ```
 
+## Build de produção (EAS)
+
+O projeto usa EAS Build/Workflows. Perfis em `eas.json`: `development`
+(dev client, distribuição interna), `preview` (APK interno para testar
+no aparelho) e `production` (AAB para a Play Store, com incremento
+automático de versão). O workflow
+`.eas/workflows/create-production-builds.yml` gera **apenas o Android**:
+o build iOS de produção exige conta Apple Developer paga e credenciais
+configuradas uma vez, interativamente, com
+`eas credentials:configure-build -p ios -e production`; sem isso o job
+iOS falha com "Credentials are not set up" (workflows rodam sem
+interação e não conseguem criar/validar o certificado de distribuição).
+
+Antes do primeiro build de produção:
+
+1. Configure as credenciais Android (a EAS gera e guarda a keystore):
+   `npx eas-cli@latest credentials:configure-build -p android -e production`
+2. Cadastre as variáveis do Supabase no ambiente `production` da EAS —
+   sem elas o app publicado abre sem conectar ao backend. A chave
+   publicável pode ficar como texto simples; nunca cadastre a
+   `service_role` nem a senha do banco:
+
+   ```bash
+   npx eas-cli@latest env:set --name EXPO_PUBLIC_SUPABASE_URL --value https://SEU-PROJETO.supabase.co --environment production --visibility plaintext
+   npx eas-cli@latest env:set --name EXPO_PUBLIC_SUPABASE_KEY --value SUA_CHAVE_PUBLICAVEL --environment production --visibility plaintext
+   ```
+
+3. Rode o workflow:
+   `npx eas-cli@latest workflow:run create-production-builds.yml`
+
+A splash screen (`assets/splash-icon.png`, via plugin
+`expo-splash-screen` no `app.json`) mostra o ícone da vitrine e o nome
+"Vitrine Fácil" centralizados sobre o fundo violeta da marca, nos temas
+claro e escuro. Ela só aparece em build nativo (dev client/preview/
+production); no Expo Go, a splash é a do próprio Expo Go.
+
+Para instalar e testar no aparelho antes de publicar, gere o APK do
+perfil `preview`: `npx eas-cli@latest build -p android --profile preview`
+(lembre de cadastrar as variáveis também no ambiente `preview`).
+
 ## Atualizando dependências
 
 Prefira o instalador do Expo para manter as versões compatíveis com o SDK:

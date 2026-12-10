@@ -1,0 +1,17 @@
+name: Create Production Builds
+# Apenas Android: o build iOS de produção exige conta Apple Developer
+# (US$ 99/ano) e credenciais configuradas interativamente uma vez com
+# `eas credentials:configure-build -p ios -e production`. Sem isso, o
+# job iOS falha com "Credentials are not set up". Para ativar o iOS,
+# descomente o job abaixo depois de configurar as credenciais.
+jobs:
+  build_android:
+    type: build
+    params:
+      platform: android
+      profile: production
+  # build_ios:
+  #   type: build
+  #   params:
+  #     platform: ios
+  #     profile: production

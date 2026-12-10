@@ -5,14 +5,48 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#0f172a",
+    "backgroundColor": "#5B21B6",
     "assetBundlePatterns": ["**/*"],
     "android": {
-      "package": "com.vitrinefacil.app"
+      "package": "com.vitrinefacil.app",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#5B21B6"
+      }
     },
     "ios": {
-      "bundleIdentifier": "com.vitrinefacil.app"
+      "bundleIdentifier": "com.vitrinefacil.app",
+      "supportsTablet": false
     },
-    "plugins": ["expo-sqlite", "expo-status-bar", "@react-native-community/datetimepicker"]
+    "plugins": [
+      "expo-sqlite",
+      "expo-status-bar",
+      "@react-native-community/datetimepicker",
+      "expo-dev-client",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "O Vitrine Fácil usa suas fotos para escolher a logo da loja."
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 320,
+          "resizeMode": "contain",
+          "backgroundColor": "#5B21B6",
+          "dark": {
+            "image": "./assets/splash-icon.png",
+            "backgroundColor": "#5B21B6"
+          }
+        }
+      ]
+    ],
+    "icon": "./assets/icon.png",
+    "scheme": "vitrinefacil",
+    "web": {
+      "favicon": "./assets/favicon.png"
+    }
   }
 }
