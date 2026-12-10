@@ -1,0 +1,169 @@
+import "./global.css";
+
+import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
+import { DarkTheme, DefaultTheme, NavigationContainer } from "@react-navigation/native";
+import { StatusBar } from "expo-status-bar";
+import type { ReactNode } from "react";
+import { Home, Package, ShoppingBag, UserRound, WalletCards } from "lucide-react-native";
+import { ActivityIndicator, Text, View } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { AccountScreen } from "./src/screens/AccountScreen";
+import { AuthScreen } from "./src/screens/AuthScreen";
+import { FinanceScreen } from "./src/screens/FinanceScreen";
+import { HomeScreen } from "./src/screens/HomeScreen";
+import { ProductsScreen } from "./src/screens/ProductsScreen";
+import { SalesScreen } from "./src/screens/SalesScreen";
+import { ToastViewport } from "./src/components/Toast";
+import { AppProvider, useApp } from "./src/store/AppStore";
+import { getThemeColors } from "./src/theme";
+
+export type RootTabParamList = {
+  Início: undefined;
+  Produtos: undefined;
+  Vendas: undefined;
+  Financeiro: undefined;
+  Conta: undefined;
+};
+
+const Tabs = createBottomTabNavigator<RootTabParamList>();
+
+function Navigation() {
+  const { isDark, products } = useApp();
+  const colors = getThemeColors(isDark);
+  const insets = useSafeAreaInsets();
+  const lowStockCount = products.filter((product) => product.stock <= product.lowStockAt).length;
+  const navigationTheme = {
+    ...(isDark ? DarkTheme : DefaultTheme),
+    colors: {
+      ...(isDark ? DarkTheme : DefaultTheme).colors,
+      background: colors.background,
+      card: colors.tabBar,
+      text: colors.text,
+      border: colors.border,
+      primary: colors.primaryText,
+    },
+  };
+  return (
+    <NavigationContainer theme={navigationTheme}>
+      <Tabs.Navigator
+        screenOptions={{
+          headerShown: false,
+          tabBarActiveTintColor: colors.tabActive,
+          tabBarInactiveTintColor: colors.tabInactive,
+          tabBarStyle: {
+            backgroundColor: colors.tabBar,
+            borderTopColor: colors.border,
+            height: 64 + insets.bottom,
+            paddingBottom: Math.max(insets.bottom, 8),
+            paddingTop: 8,
+          },
+          tabBarLabelStyle: { fontSize: 13, fontWeight: "600" },
+          tabBarBadgeStyle: {
+            backgroundColor: colors.warning,
+            color: isDark ? "#0F172A" : "#FFFFFF",
+            fontSize: 12,
+            fontWeight: "700",
+          },
+        }}
+      >
+        <Tabs.Screen
+          name="Início"
+          component={HomeScreen}
+          options={{
+            tabBarAccessibilityLabel: "Início",
+            tabBarIcon: ({ color, size }) => <Home color={color} size={size} strokeWidth={2.2} />,
+          }}
+        />
+        <Tabs.Screen
+          name="Produtos"
+          component={ProductsScreen}
+          options={{
+            tabBarAccessibilityLabel:
+              lowStockCount > 0 ? `Produtos, ${lowStockCount} com estoque baixo` : "Produtos",
+            tabBarBadge: lowStockCount > 0 ? lowStockCount : undefined,
+            tabBarIcon: ({ color, size }) => (
+              <Package color={color} size={size} strokeWidth={2.2} />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="Vendas"
+          component={SalesScreen}
+          options={{
+            tabBarAccessibilityLabel: "Vendas",
+            tabBarIcon: ({ color, size }) => (
+              <ShoppingBag color={color} size={size} strokeWidth={2.2} />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="Financeiro"
+          component={FinanceScreen}
+          options={{
+            tabBarAccessibilityLabel: "Financeiro",
+            tabBarIcon: ({ color, size }) => (
+              <WalletCards color={color} size={size} strokeWidth={2.2} />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="Conta"
+          component={AccountScreen}
+          options={{
+            tabBarAccessibilityLabel: "Conta",
+            tabBarIcon: ({ color, size }) => (
+              <UserRound color={color} size={size} strokeWidth={2.2} />
+            ),
+          }}
+        />
+      </Tabs.Navigator>
+    </NavigationContainer>
+  );
+}
+
+export default function App() {
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <AppProvider>
+          <AppContent />
+        </AppProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
+  );
+}
+
+function AppContent() {
+  const { isReady, isAuthenticated, isDark } = useApp();
+  const colors = getThemeColors(isDark);
+
+  let content: ReactNode;
+  if (!isReady) {
+    content = (
+      <View
+        accessibilityLabel="Carregando o Vitrine Fácil"
+        className="flex-1 items-center justify-center px-8"
+        style={{ backgroundColor: colors.background }}
+      >
+        <ActivityIndicator color={colors.primaryText} size="large" />
+        <Text className="mt-4 text-base font-semibold" style={{ color: colors.text }}>
+          Carregando…
+        </Text>
+      </View>
+    );
+  } else if (isAuthenticated) {
+    content = <Navigation />;
+  } else {
+    content = <AuthScreen />;
+  }
+
+  return (
+    <>
+      <StatusBar style={isDark ? "light" : "dark"} />
+      {content}
+      <ToastViewport isDark={isDark} />
+    </>
+  );
+}

@@ -1,0 +1,221 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { AccessibilityInfo, Animated, Image, Pressable, Text, View } from "react-native";
+import {
+  ChevronRight,
+  Package,
+  ShoppingBag,
+  TriangleAlert,
+  WalletCards,
+  Store as StoreIcon,
+} from "lucide-react-native";
+import { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
+
+import { RootTabParamList } from "../../App";
+import { Card, Screen, money } from "../components/UI";
+import { HomeSkeleton } from "../components/ScreenSkeletons";
+
+import { useApp } from "../store/AppStore";
+import { getThemeColors } from "../theme";
+
+type Props = BottomTabScreenProps<RootTabParamList, "Início">;
+
+export function HomeScreen({ navigation }: Readonly<Props>) {
+  const { products, sales, entries, currentStore, isDark, isStoreDataReady } = useApp();
+  const colors = getThemeColors(isDark);
+  const [fade] = useState(() => new Animated.Value(0));
+  const [failedLogoUrl, setFailedLogoUrl] = useState<string>();
+
+  useEffect(() => {
+    let cancelled = false;
+    void AccessibilityInfo.isReduceMotionEnabled().then((reduceMotion) => {
+      if (cancelled) return;
+      if (reduceMotion) {
+        fade.setValue(1);
+        return;
+      }
+      Animated.timing(fade, {
+        toValue: 1,
+        duration: 400,
+        useNativeDriver: true,
+      }).start();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fade]);
+
+  const monthSummary = useMemo(() => {
+    const now = new Date();
+    const inCurrentMonth = (date: string) => {
+      const parsed = new Date(date);
+      return parsed.getMonth() === now.getMonth() && parsed.getFullYear() === now.getFullYear();
+    };
+    const monthEntries = entries.filter((entry) => inCurrentMonth(entry.date));
+    const income = monthEntries
+      .filter((entry) => entry.type === "income")
+      .reduce((total, entry) => total + entry.amount, 0);
+    const expenses = monthEntries
+      .filter((entry) => entry.type === "expense")
+      .reduce((total, entry) => total + entry.amount, 0);
+    return {
+      income,
+      expenses,
+      balance: income - expenses,
+      salesCount: sales.filter((sale) => inCurrentMonth(sale.date)).length,
+    };
+  }, [entries, sales]);
+
+  const stock = products.reduce((total, product) => total + product.stock, 0);
+  const low = products.filter((product) => product.stock <= product.lowStockAt).length;
+
+  if (!isStoreDataReady) {
+    return (
+      <Screen scroll>
+        <HomeSkeleton isDark={isDark} />
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen scroll>
+      <View className="mb-5 mt-4 flex-row items-center gap-4">
+        <View
+          className="h-20 w-20 items-center justify-center overflow-hidden rounded-3xl border-2"
+          style={{ backgroundColor: colors.surface, borderColor: colors.primaryText }}
+        >
+          {currentStore?.logoUrl && failedLogoUrl !== currentStore.logoUrl ? (
+            <Image
+              source={{ uri: currentStore.logoUrl }}
+              className="h-full w-full"
+              resizeMode="cover"
+              accessibilityLabel={`Logo da loja ${currentStore.name}`}
+              onError={() => setFailedLogoUrl(currentStore.logoUrl)}
+            />
+          ) : (
+            <StoreIcon color={colors.primaryText} size={32} />
+          )}
+        </View>
+        <View className="flex-1">
+          <Text className="text-base" style={{ color: colors.muted }}>
+            Bem-vinda à sua loja
+          </Text>
+          <Text
+            accessibilityRole="header"
+            numberOfLines={2}
+            className="text-2xl font-bold"
+            style={{ color: colors.text }}
+          >
+            {currentStore?.name ?? "Minha loja"}
+          </Text>
+        </View>
+      </View>
+
+      <Animated.View style={{ opacity: fade }}>
+        <Card tone="primary" className="mb-5">
+          <Text className="text-base font-medium text-violet-100">Saldo do mês</Text>
+          <Text
+            accessibilityLabel={`Saldo do mês: ${money(monthSummary.balance)}`}
+            className="mt-2 text-3xl font-bold text-white"
+          >
+            {money(monthSummary.balance)}
+          </Text>
+          <Text className="mt-2 text-base leading-6 text-violet-100">
+            Entradas {money(monthSummary.income)} · Saídas {money(monthSummary.expenses)}
+          </Text>
+          <Text className="mt-1 text-base text-violet-100">
+            {monthSummary.salesCount}{" "}
+            {monthSummary.salesCount === 1 ? "venda registrada" : "vendas registradas"} neste mês
+          </Text>
+        </Card>
+
+        <View className="mb-5 flex-row gap-3">
+          <Card className="flex-1">
+            <Text className="text-2xl font-bold" style={{ color: colors.text }}>
+              {stock}
+            </Text>
+            <Text className="mt-2 text-base" style={{ color: colors.muted }}>
+              itens em estoque
+            </Text>
+          </Card>
+          <Card className="flex-1">
+            <View className="flex-row items-center gap-2">
+              {low > 0 && <TriangleAlert color={colors.warning} size={22} />}
+              <Text className="text-2xl font-bold" style={{ color: colors.warning }}>
+                {low}
+              </Text>
+            </View>
+            <Text className="mt-2 text-base" style={{ color: colors.muted }}>
+              {low === 1 ? "produto com estoque baixo" : "produtos com estoque baixo"}
+            </Text>
+          </Card>
+        </View>
+
+        <Text
+          accessibilityRole="header"
+          className="mb-3 text-xl font-bold"
+          style={{ color: colors.text }}
+        >
+          Acesso rápido
+        </Text>
+        <View className="gap-3">
+          <Quick
+            icon={<Package color={colors.primaryText} size={22} />}
+            label="Produtos e estoque"
+            hint="Cadastrar e acompanhar produtos"
+            onPress={() => navigation.navigate("Produtos")}
+          />
+          <Quick
+            icon={<ShoppingBag color={colors.primaryText} size={22} />}
+            label="Registrar uma venda"
+            hint="Vender e baixar o estoque"
+            onPress={() => navigation.navigate("Vendas")}
+          />
+          <Quick
+            icon={<WalletCards color={colors.primaryText} size={22} />}
+            label="Ver financeiro"
+            hint="Entradas, saídas e saldo"
+            onPress={() => navigation.navigate("Financeiro")}
+          />
+        </View>
+      </Animated.View>
+    </Screen>
+  );
+}
+
+function Quick({
+  icon,
+  label,
+  hint,
+  onPress,
+}: Readonly<{
+  icon: React.ReactNode;
+  label: string;
+  hint: string;
+  onPress: () => void;
+}>) {
+  const { isDark } = useApp();
+  const colors = getThemeColors(isDark);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${label}. ${hint}`}
+      onPress={onPress}
+      className="min-h-[64px] flex-row items-center gap-3 rounded-2xl border p-4"
+      android_ripple={{ color: colors.selectedSurface }}
+      style={{ backgroundColor: colors.surface, borderColor: colors.border }}
+    >
+      <View className="rounded-xl p-2" style={{ backgroundColor: colors.selectedSurface }}>
+        {icon}
+      </View>
+      <View className="flex-1">
+        <Text className="text-base font-semibold" style={{ color: colors.text }}>
+          {label}
+        </Text>
+        <Text className="mt-0.5 text-sm" style={{ color: colors.muted }}>
+          {hint}
+        </Text>
+      </View>
+      <ChevronRight color={colors.muted} size={22} />
+    </Pressable>
+  );
+}

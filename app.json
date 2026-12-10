@@ -1,0 +1,18 @@
+{
+  "expo": {
+    "name": "Vitrine Fácil",
+    "slug": "vitrine-facil",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#0f172a",
+    "assetBundlePatterns": ["**/*"],
+    "android": {
+      "package": "com.vitrinefacil.app"
+    },
+    "ios": {
+      "bundleIdentifier": "com.vitrinefacil.app"
+    },
+    "plugins": ["expo-sqlite", "expo-status-bar", "@react-native-community/datetimepicker"]
+  }
+}
