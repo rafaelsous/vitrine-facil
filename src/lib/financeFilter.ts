@@ -1,12 +1,21 @@
 type EntryLike = { type: "income" | "expense"; amount: number; date: string };
 
-/** Filtra movimentações pelo período, inclusivo nos dois extremos. */
-export function filterEntriesByDate<T extends EntryLike>(
+export type EntryType = EntryLike["type"];
+
+/**
+ * Filtra movimentações por período e tipo, de forma cumulativa:
+ * a lista traz só o que coincide com TODOS os filtros ativos.
+ * Período inclusivo nos dois extremos. Nenhum tipo selecionado
+ * (lista vazia) significa todos os tipos, respeitando o período.
+ */
+export function filterEntries<T extends EntryLike>(
   entries: T[],
   startDate: Date | null,
   endDate: Date | null,
+  types: EntryType[],
 ): T[] {
   return entries.filter((entry) => {
+    if (types.length > 0 && !types.includes(entry.type)) return false;
     const date = new Date(entry.date);
     if (startDate && date < startDate) return false;
     if (endDate) {
@@ -16,6 +25,15 @@ export function filterEntriesByDate<T extends EntryLike>(
     }
     return true;
   });
+}
+
+/** Filtra movimentações pelo período, inclusivo nos dois extremos. */
+export function filterEntriesByDate<T extends EntryLike>(
+  entries: T[],
+  startDate: Date | null,
+  endDate: Date | null,
+): T[] {
+  return filterEntries(entries, startDate, endDate, []);
 }
 
 export function summarizeEntries(entries: EntryLike[]) {

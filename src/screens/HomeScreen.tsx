@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { AccessibilityInfo, Animated, Image, Pressable, Text, View } from "react-native";
+import React, { useMemo, useState } from "react";
+import { Image, Pressable, Text, View } from "react-native";
 import {
   ChevronRight,
   Package,
@@ -11,7 +11,7 @@ import {
 import { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
 
 import { RootTabParamList } from "../../App";
-import { Card, Screen, money } from "../components/UI";
+import { Button, Card, Screen, money } from "../components/UI";
 import { HomeSkeleton } from "../components/ScreenSkeletons";
 
 import { useApp } from "../store/AppStore";
@@ -20,29 +20,18 @@ import { getThemeColors } from "../theme";
 type Props = BottomTabScreenProps<RootTabParamList, "Início">;
 
 export function HomeScreen({ navigation }: Readonly<Props>) {
-  const { products, sales, entries, currentStore, isDark, isStoreDataReady } = useApp();
+  const {
+    products,
+    sales,
+    entries,
+    currentStore,
+    isDark,
+    isStoreDataReady,
+    storeDataError,
+    refreshCurrentStore,
+  } = useApp();
   const colors = getThemeColors(isDark);
-  const [fade] = useState(() => new Animated.Value(0));
   const [failedLogoUrl, setFailedLogoUrl] = useState<string>();
-
-  useEffect(() => {
-    let cancelled = false;
-    void AccessibilityInfo.isReduceMotionEnabled().then((reduceMotion) => {
-      if (cancelled) return;
-      if (reduceMotion) {
-        fade.setValue(1);
-        return;
-      }
-      Animated.timing(fade, {
-        toValue: 1,
-        duration: 400,
-        useNativeDriver: true,
-      }).start();
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [fade]);
 
   const monthSummary = useMemo(() => {
     const now = new Date();
@@ -110,7 +99,21 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
         </View>
       </View>
 
-      <Animated.View style={{ opacity: fade }}>
+      {storeDataError ? (
+        <Card className="mb-5">
+          <View className="mb-3 flex-row items-center gap-2">
+            <TriangleAlert color={colors.warning} size={22} />
+            <Text className="flex-1 text-base font-semibold" style={{ color: colors.text }}>
+              Não foi possível carregar os dados da loja
+            </Text>
+          </View>
+          <Text className="mb-4 text-base leading-6" style={{ color: colors.muted }}>
+            {storeDataError}
+          </Text>
+          <Button label="Tentar novamente" onPress={() => void refreshCurrentStore()} />
+        </Card>
+      ) : null}
+      <View>
         <Card tone="primary" className="mb-5">
           <Text className="text-base font-medium text-violet-100">Saldo do mês</Text>
           <Text
@@ -177,7 +180,7 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
             onPress={() => navigation.navigate("Financeiro")}
           />
         </View>
-      </Animated.View>
+      </View>
     </Screen>
   );
 }

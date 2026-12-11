@@ -6,7 +6,6 @@ import { StatusBar } from "expo-status-bar";
 import type { ReactNode } from "react";
 import { Home, Package, ShoppingBag, UserRound, WalletCards } from "lucide-react-native";
 import { ActivityIndicator, Text, View } from "react-native";
-import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AccountScreen } from "./src/screens/AccountScreen";
@@ -125,13 +124,13 @@ function Navigation() {
 
 export default function App() {
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
+    <View style={{ flex: 1 }}>
       <SafeAreaProvider>
         <AppProvider>
           <AppContent />
         </AppProvider>
       </SafeAreaProvider>
-    </GestureHandlerRootView>
+    </View>
   );
 }
 

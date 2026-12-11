@@ -21,18 +21,32 @@ validada com uma loja real como caso-piloto.
   (ex.: PP–XG e numerações para roupas, 33–45 para calçados) para informar
   a quantidade de cada uma e o limite de alerta de estoque baixo
   (campo "Alertar estoque baixo quando restarem", padrão 3, 0 desativa);
-  busca sem diferenciar acentos, filtro por
+  **até 5 fotos por produto** (galeria ou câmera; a primeira é a foto
+  principal, exibida como miniatura nas listas de Produtos e Vendas;
+  imagens são comprimidas antes do envio e ficam no bucket privado
+  `product-photos` do Supabase Storage, no caminho
+  `{loja}/{produto}/...`, acessíveis só aos membros da loja);
+  tocar num produto abre a **tela de detalhes** (fotos grandes, que
+  abrem em visualizador de tela cheia em carrossel com setas e
+  deslizar, preço,
+  custo, margem, estoque por tamanho e alerta), onde ficam as ações de
+  editar e excluir; busca sem diferenciar acentos, filtro por
   **Todos / Estoque baixo / Esgotados** (com contagem) e alertas de
   estoque baixo/esgotado.
 - **Vendas**: busca e filtro por categoria, seleção de produto e do
   tamanho vendido (quando o produto tem variações), quantidade
   com botões −/+, forma de pagamento (Pix, Dinheiro, Cartão ou Fiado),
-  total sempre visível e histórico com edição e exclusão. Registrar uma
+  total sempre visível e histórico; tocar numa venda abre a **tela de
+  detalhes da venda** (produto, tamanho, quantidade, preço unitário,
+  pagamento, data/hora e total), onde ficam editar e excluir. Registrar uma
   venda baixa o estoque e lança a receita no financeiro automaticamente.
-- **Financeiro**: saldo, entradas e saídas do mês, filtro por período
-  (data inicial e final em dd/MM/yyyy, com calendário nativo do
-  `@react-native-community/datetimepicker`, só data sem hora, e resumo
-  do período filtrado), lançamento manual de despesas e outras entradas,
+- **Financeiro**: saldo, entradas e saídas do mês, filtros cumulativos
+  por período (data inicial e final em dd/MM/yyyy, com calendário nativo
+  do `@react-native-community/datetimepicker`, só data sem hora) e por
+  tipo de movimentação (Entradas/Saídas; nenhum marcado traz os dois
+  tipos, sempre respeitando o período) — a lista mostra só o que
+  coincide com os filtros ativos e um rodapé "Resumo dos resultados"
+  fecha a lista com quantidade exibida, entradas, saídas e saldo, lançamento manual de despesas e outras entradas,
   edição e exclusão. Receitas vinculadas a
   vendas só são alteradas editando a própria venda, para não dessincronizar.
 - **Experiência**: skeleton loaders, indicador bloqueante durante
@@ -79,7 +93,7 @@ src/
   store/AppStore.tsx     Estado global e operações com o Supabase
   theme.ts               Tokens de cor dos temas claro/escuro
 supabase/
-  migrations/            Schema, policies e funções do banco (0001 a 0005)
+  migrations/            Schema, policies e funções do banco (0001 a 0007)
   seed.sql               Dados de demonstração (somente desenvolvimento)
 ```
 
@@ -95,14 +109,18 @@ e o aplicativo Expo Go no celular (ou um emulador Android).
 
 No SQL Editor do seu projeto Supabase, execute as migrations **nesta ordem**:
 
-| Ordem | Arquivo                           | O que faz                                                                         |
-| ----- | --------------------------------- | --------------------------------------------------------------------------------- |
-| 1     | `0001_vitrine_facil.sql`          | Tabelas, perfil automático no cadastro e RLS                                      |
-| 2     | `0002_sale_finance_link.sql`      | Vínculo entre venda e lançamento financeiro                                       |
-| 3     | `0003_store_logos.sql`            | Bucket privado e policies das logos                                               |
-| 4     | `0004_security_and_integrity.sql` | Isolamento entre lojas, papéis, constraints e funções transacionais de venda/loja |
-| 5     | `0005_product_variants.sql`       | Variações/tamanhos por produto, com estoque próprio e venda por tamanho           |
+| Ordem | Arquivo                              | O que faz                                                                         |
+| ----- | ------------------------------------ | --------------------------------------------------------------------------------- |
+| 1     | `0001_vitrine_facil.sql`             | Tabelas, perfil automático no cadastro e RLS                                      |
+| 2     | `0002_sale_finance_link.sql`         | Vínculo entre venda e lançamento financeiro                                       |
+| 3     | `0003_store_logos.sql`               | Bucket privado e policies das logos                                               |
+| 4     | `0004_security_and_integrity.sql`    | Isolamento entre lojas, papéis, constraints e funções transacionais de venda/loja |
+| 5     | `0005_product_variants.sql`          | Variações/tamanhos por produto, com estoque próprio e venda por tamanho           |
+| 6     | `0006_product_photos.sql`            | Fotos de produto: tabela `product_photos` e bucket privado `product-photos`       |
+| 7     | `0007_product_photos_policy_fix.sql` | Corrige as policies de insert das fotos (upload recusado por RLS)                 |
 
+A migration `0006` (fotos) pode ser aplicada a qualquer momento antes de
+usar as fotos; sem ela o app funciona normalmente, apenas sem fotos.
 As migrations `0004` e `0005` devem ser aplicadas junto com a versão
 atual do app: versões antigas escreviam direto nas tabelas de vendas, o
 que as novas policies não permitem, e o cadastro de produto atual usa a
@@ -207,8 +225,11 @@ Antes do primeiro build de produção:
 A splash screen (`assets/splash-icon.png`, via plugin
 `expo-splash-screen` no `app.json`) mostra o ícone da vitrine e o nome
 "Vitrine Fácil" centralizados sobre o fundo violeta da marca, nos temas
-claro e escuro. Ela só aparece em build nativo (dev client/preview/
-production); no Expo Go, a splash é a do próprio Expo Go.
+claro e escuro. A imagem é quadrada com margens generosas e largura de
+260dp porque o Android 12+ recorta a splash numa máscara circular —
+imagem larga demais corta as pontas do nome. Ela só aparece em build
+nativo (dev client/preview/production); no Expo Go, a splash é a do
+próprio Expo Go.
 
 Para instalar e testar no aparelho antes de publicar, gere o APK do
 perfil `preview`: `npx eas-cli@latest build -p android --profile preview`
@@ -238,6 +259,14 @@ evita esse problema.
 
 ## Problemas comuns
 
+- **Fotos do produto não enviam** ("produto salvo, mas nem todas as
+  fotos"): o aviso mostra o motivo técnico. `Bucket not found` ou erro
+  citando `product_photos` indicam que a migration
+  `0006_product_photos.sql` ainda não foi aplicada no Supabase — aplique
+  no SQL Editor e edite o produto para enviar as fotos de novo.
+  `new row violates row-level security policy` indica policy recusando o
+  upload: aplique a migration `0007_product_photos_policy_fix.sql`.
+
 - **Toast quebrado/sem ícone ou erro "InteractionManager has been
   removed"**: a biblioteca `expo-react-native-toastify` foi removida do
   projeto — ela dependia do `react-native-modal` (API removida do React
@@ -246,7 +275,7 @@ evita esse problema.
   `src/components/Toast.tsx`, ícones Lucide). Depois de atualizar,
   rode `npm ci` e reinicie com `npx expo start -c`.
 
-- **Tela de erro no Expo Go ao abrir**: confirme que as migrations 0001–0005
+- **Tela de erro no Expo Go ao abrir**: confirme que as migrations 0001–0006
   foram aplicadas, que o `.env` está preenchido e reinicie com
   `npx expo start -c`.
 - **“O aplicativo ainda não foi conectado ao servidor”**: faltam as
@@ -265,6 +294,50 @@ evita esse problema.
   (realtime/voltar ao app) são agrupadas para não trocar os dados da lista
   durante o gesto. Se voltar a travar, anote a tela, se o teclado estava
   aberto e se foi logo após puxar para atualizar.
+
+### Home presa no carregamento (skeleton infinito)
+
+Se a carga dos dados da loja falhar (sem internet, variável do Supabase
+ausente no ambiente do build ou migration pendente), a Home mostra um
+aviso com "Tentar novamente" em vez de ficar no skeleton. Confira as
+variáveis `EXPO_PUBLIC_SUPABASE_URL`/`EXPO_PUBLIC_SUPABASE_KEY` no
+ambiente EAS do perfil usado e se as migrations foram aplicadas.
+
+### Build local no Windows: "Filename longer than 260 characters"
+
+O Ninja/CMake 3.22.1 (padrão do AGP) falha com caminhos longos nos
+objetos do codegen. O projeto já força o CMake 3.31.6 via plugin local
+`plugins/with-cmake-version.js` (instale essa versão no Android SDK) e
+não usa mais `react-native-gesture-handler`/`reanimated`, cujos
+caminhos eram os mais longos. Também ajuda habilitar caminhos longos
+no Windows (`LongPathsEnabled=1` no registro, como administrador,
+reiniciando depois) e manter o projeto num caminho curto (ex.: `C:\vf`).
+Após mudar algo nativo, rode `npx expo prebuild --platform android
+--clean` antes do `gradlew.bat assembleRelease`.
+
+## Preparar para uso real (limpar dados de teste)
+
+Quando os testes acabarem e a loja for usar de verdade, limpe os dados
+de teste mantendo usuário, loja e logo:
+
+1. **Backup primeiro** se houver qualquer dúvida (Supabase → Database →
+   Backups). A limpeza não tem desfazer.
+2. **Storage** (fotos de produto e logos): defina `SUPABASE_URL` e
+   `SUPABASE_SERVICE_ROLE_KEY` só no terminal (nunca no `.env` do app) e
+   rode `node scripts/limpar-storage.mjs` para pré-visualizar; depois
+   `node scripts/limpar-storage.mjs --confirmar` para apagar fotos e
+   logos. Use `--manter-logos` apenas se quiser preservar as logos.
+3. **Banco**: no SQL Editor, rode a Parte 1 de
+   `supabase/scripts/limpar-dados-de-teste.sql` e confira as contagens;
+   troque a confirmação para `'APAGAR'` e rode o script inteiro. Ele
+   apaga produtos, variações, fotos (registros), vendas e financeiro,
+   mantendo usuários, lojas, vínculos e logo. A Parte 4 do mesmo
+   script remove também o **usuário de teste e as lojas dele** (informe
+   o e-mail dele no script e confirme com `'APAGAR'`), sem tocar nas
+   lojas dos demais usuários.
+4. Abra o app logado e confira: Home zerada, sem produtos/vendas, loja
+   e logo intactas. Limpe a variável com a chave service_role do
+   terminal ao terminar.
 
 ## Limitações conhecidas
 

@@ -9,10 +9,9 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { Check, Minus, Plus, Search, TriangleAlert } from "lucide-react-native";
+import { Check, ChevronRight, Minus, Plus, Search, TriangleAlert } from "lucide-react-native";
 
 import {
-  ActionLink,
   Button,
   Card,
   Chip,
@@ -23,6 +22,8 @@ import {
   normalizeSearch,
 } from "../components/UI";
 import { SalesSkeleton } from "../components/ScreenSkeletons";
+import { ProductThumbnail } from "../components/ProductThumbnail";
+import { SaleDetailModal } from "../components/DetailModals";
 
 import { createRequestId } from "../lib/id";
 import { errorMessage, notifyError, notifySuccess, notifyWarning } from "../lib/toast";
@@ -80,6 +81,7 @@ export function SalesScreen() {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("Todas");
   const [editingSaleId, setEditingSaleId] = useState<string>();
+  const [detailSaleId, setDetailSaleId] = useState<string>();
   // Identifica esta tentativa de venda: se o toque/retry repetir, o
   // banco reconhece e não duplica venda, estoque nem receita.
   const saleRequestId = useRef(createRequestId());
@@ -247,6 +249,12 @@ export function SalesScreen() {
         }}
       >
         <View className="flex-row items-center justify-between gap-3">
+          <ProductThumbnail
+            photos={item.photos}
+            isDark={isDark}
+            size={48}
+            productName={item.name}
+          />
           <View className="flex-1">
             <View className="flex-row items-center gap-2">
               <Text className="shrink text-base font-semibold" style={{ color: colors.text }}>
@@ -380,8 +388,12 @@ export function SalesScreen() {
                 const saleProduct = products.find((item) => item.id === sale.productId);
                 const productName = saleProduct?.name ?? "Produto removido";
                 return (
-                  <View
+                  <Pressable
                     key={sale.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Ver detalhes da venda de ${productName}`}
+                    onPress={() => setDetailSaleId(sale.id)}
+                    android_ripple={{ color: colors.selectedSurface }}
                     className="mb-3 border-b pb-3"
                     style={{ borderColor: colors.border }}
                   >
@@ -399,25 +411,38 @@ export function SalesScreen() {
                         {money(sale.total)}
                       </Text>
                     </View>
-                    <View className="mt-1 flex-row gap-2">
-                      <ActionLink
-                        label="Editar"
-                        accessibilityLabel={`Editar venda de ${productName}`}
-                        onPress={() => startEditing(sale.id)}
-                      />
-                      <ActionLink
-                        label="Excluir"
-                        accessibilityLabel={`Excluir venda de ${productName}`}
-                        tone="danger"
-                        onPress={() => confirmDelete(sale.id, productName)}
-                      />
+                    <View className="mt-1 flex-row items-center gap-1">
+                      <Text className="text-sm font-semibold" style={{ color: colors.primaryText }}>
+                        Ver detalhes
+                      </Text>
+                      <ChevronRight color={colors.primaryText} size={16} />
                     </View>
-                  </View>
+                  </Pressable>
                 );
               })}
             </Card>
           ) : undefined
         }
+      />
+
+      <SaleDetailModal
+        sale={sales.find((item) => item.id === detailSaleId)}
+        product={products.find(
+          (item) => item.id === sales.find((sale) => sale.id === detailSaleId)?.productId,
+        )}
+        isDark={isDark}
+        onClose={() => setDetailSaleId(undefined)}
+        onEdit={(sale) => {
+          setDetailSaleId(undefined);
+          startEditing(sale.id);
+        }}
+        onDelete={(sale) => {
+          setDetailSaleId(undefined);
+          confirmDelete(
+            sale.id,
+            products.find((item) => item.id === sale.productId)?.name ?? "Produto removido",
+          );
+        }}
       />
 
       {/* Resumo fixo da venda: sempre visível, sem precisar rolar até o fim da lista */}

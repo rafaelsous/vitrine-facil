@@ -1,9 +1,8 @@
 import { useMemo, useState } from "react";
 import { Alert, Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { Minus, Plus, Search, TriangleAlert } from "lucide-react-native";
+import { ChevronRight, Minus, Plus, Search, TriangleAlert } from "lucide-react-native";
 
 import {
-  ActionLink,
   Button,
   Card,
   Chip,
@@ -17,7 +16,11 @@ import {
   normalizeSearch,
 } from "../components/UI";
 import { ListSkeleton } from "../components/Skeleton";
-import { errorMessage, notifyError, notifySuccess } from "../lib/toast";
+import { errorMessage, notifyError, notifySuccess, notifyWarning } from "../lib/toast";
+import { pickProductPhotosFromGallery, takeProductPhoto } from "../lib/productPhotos";
+import { ProductPhotosField, type PhotoDraft } from "../components/ProductPhotosField";
+import { ProductThumbnail } from "../components/ProductThumbnail";
+import { ProductDetailModal } from "../components/DetailModals";
 import { validateProductForm, type ProductFormErrors } from "../lib/productForm";
 import { isLowStock, isOutOfStock, matchesStockFilter, type StockFilter } from "../lib/stock";
 
@@ -55,6 +58,9 @@ export function ProductsScreen() {
   const [query, setQuery] = useState("");
   const [stockFilter, setStockFilter] = useState<StockFilter>("all");
   const [errors, setErrors] = useState<ProductFormErrors>({});
+  const [photoDrafts, setPhotoDrafts] = useState<PhotoDraft[]>([]);
+  const [removedPhotos, setRemovedPhotos] = useState<{ id: string; path: string }[]>([]);
+  const [detailProductId, setDetailProductId] = useState<string>();
 
   const lowStockCount = products.filter(isLowStock).length;
   const outOfStockCount = products.filter(isOutOfStock).length;
@@ -85,6 +91,8 @@ export function ProductsScreen() {
     setVariantQuantities({});
     setCustomVariant("");
     setColor("");
+    setPhotoDrafts([]);
+    setRemovedPhotos([]);
     setErrors({});
     setEditingId(undefined);
     setOpen(false);
@@ -114,9 +122,53 @@ export function ProductsScreen() {
       Object.fromEntries(product.variants.map((variant) => [variant.label, variant.stock])),
     );
     setColor(product.color ?? "");
+    setPhotoDrafts(
+      product.photos
+        .filter((photo) => photo.url)
+        .map((photo) => ({
+          key: photo.id,
+          uri: photo.url as string,
+          existingId: photo.id,
+          existingPath: photo.path,
+        })),
+    );
+    setRemovedPhotos([]);
     setErrors({});
     setOpen(true);
     scrollToForm();
+  };
+
+  const addPhotos = (uris: string[]) =>
+    setPhotoDrafts((current) => [
+      ...current,
+      ...uris.map((uri, index) => ({ key: `${uri}-${Date.now()}-${index}`, uri })),
+    ]);
+
+  const handleGallery = async () => {
+    try {
+      addPhotos(await pickProductPhotosFromGallery(photoDrafts.length));
+    } catch (error) {
+      notifyError(errorMessage(error, "Não foi possível abrir a galeria."));
+    }
+  };
+
+  const handleCamera = async () => {
+    try {
+      const uri = await takeProductPhoto();
+      if (uri) addPhotos([uri]);
+    } catch (error) {
+      notifyError(errorMessage(error, "Não foi possível abrir a câmera."));
+    }
+  };
+
+  const handleRemovePhoto = (photo: PhotoDraft) => {
+    setPhotoDrafts((current) => current.filter((item) => item.key !== photo.key));
+    if (photo.existingId && photo.existingPath) {
+      setRemovedPhotos((current) => [
+        ...current,
+        { id: photo.existingId as string, path: photo.existingPath as string },
+      ]);
+    }
   };
 
   const save = async () => {
@@ -150,11 +202,18 @@ export function ProductsScreen() {
       size: null,
       variants: selectedVariants,
       color: color.trim() || null,
+      photoChanges: {
+        newUris: photoDrafts.filter((photo) => !photo.existingId).map((photo) => photo.uri),
+        removed: removedPhotos,
+        keptCount: photoDrafts.filter((photo) => photo.existingId).length,
+      },
     };
     try {
-      if (editingId) await updateProduct(editingId, data);
-      else await addProduct(data);
-      notifySuccess(editingId ? "Produto atualizado." : "Produto cadastrado.");
+      const photoWarning = editingId
+        ? await updateProduct(editingId, data)
+        : await addProduct(data);
+      if (photoWarning) notifyWarning(photoWarning);
+      else notifySuccess(editingId ? "Produto atualizado." : "Produto cadastrado.");
       reset();
     } catch (error) {
       notifyError(
@@ -255,55 +314,61 @@ export function ProductsScreen() {
         .map((variant) => `${variant.label}: ${variant.stock}`)
         .join(" · ");
       return (
-        <Card key={product.id} className="mb-4">
-          <View className="flex-row items-start justify-between gap-3">
-            <View className="flex-1">
-              <Text className="text-lg font-bold" style={{ color: colors.text }}>
-                {product.name}
-              </Text>
-              <Text className="mt-1 text-base" style={{ color: colors.muted }}>
-                {details}
-              </Text>
-              {variantSummary ? (
-                <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
-                  Tamanhos — {variantSummary}
+        <Pressable
+          key={product.id}
+          accessibilityRole="button"
+          accessibilityLabel={`Ver detalhes de ${product.name}`}
+          onPress={() => setDetailProductId(product.id)}
+          android_ripple={{ color: colors.selectedSurface }}
+        >
+          <Card className="mb-4">
+            <View className="flex-row items-start justify-between gap-3">
+              <ProductThumbnail
+                photos={product.photos}
+                isDark={isDark}
+                productName={product.name}
+              />
+              <View className="flex-1">
+                <Text className="text-lg font-bold" style={{ color: colors.text }}>
+                  {product.name}
                 </Text>
-              ) : null}
-              <Text className="mt-2 text-lg font-bold" style={{ color: colors.primaryText }}>
-                {money(product.price)}
-              </Text>
-            </View>
-            <View className="items-end">
-              <Text className="text-lg font-bold" style={{ color: stockColor }}>
-                {product.stock} un.
-              </Text>
-              {(isOut || isLow) && (
-                <View className="mt-1 flex-row items-center gap-1">
-                  <TriangleAlert color={isOut ? colors.danger : colors.warning} size={16} />
-                  <Text
-                    className="text-sm font-semibold"
-                    style={{ color: isOut ? colors.danger : colors.warning }}
-                  >
-                    {isOut ? "Esgotado" : "Estoque baixo"}
+                <Text className="mt-1 text-base" style={{ color: colors.muted }}>
+                  {details}
+                </Text>
+                {variantSummary ? (
+                  <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
+                    Tamanhos — {variantSummary}
                   </Text>
-                </View>
-              )}
+                ) : null}
+                <Text className="mt-2 text-lg font-bold" style={{ color: colors.primaryText }}>
+                  {money(product.price)}
+                </Text>
+              </View>
+              <View className="items-end">
+                <Text className="text-lg font-bold" style={{ color: stockColor }}>
+                  {product.stock} un.
+                </Text>
+                {(isOut || isLow) && (
+                  <View className="mt-1 flex-row items-center gap-1">
+                    <TriangleAlert color={isOut ? colors.danger : colors.warning} size={16} />
+                    <Text
+                      className="text-sm font-semibold"
+                      style={{ color: isOut ? colors.danger : colors.warning }}
+                    >
+                      {isOut ? "Esgotado" : "Estoque baixo"}
+                    </Text>
+                  </View>
+                )}
+              </View>
             </View>
-          </View>
-          <View className="mt-2 flex-row gap-2">
-            <ActionLink
-              label="Editar"
-              accessibilityLabel={`Editar produto ${product.name}`}
-              onPress={() => edit(product)}
-            />
-            <ActionLink
-              label="Excluir"
-              accessibilityLabel={`Excluir produto ${product.name}`}
-              tone="danger"
-              onPress={() => confirmDelete(product)}
-            />
-          </View>
-        </Card>
+            <View className="mt-2 flex-row items-center gap-1">
+              <Text className="text-sm font-semibold" style={{ color: colors.primaryText }}>
+                Ver detalhes
+              </Text>
+              <ChevronRight color={colors.primaryText} size={16} />
+            </View>
+          </Card>
+        </Pressable>
       );
     });
   };
@@ -423,6 +488,13 @@ export function ProductsScreen() {
             helperText="O produto entra no filtro Estoque baixo ao atingir essa quantidade. Use 0 para não alertar."
             error={errors.lowStockAt}
           />
+          <ProductPhotosField
+            photos={photoDrafts}
+            isDark={isDark}
+            onAddFromGallery={() => void handleGallery()}
+            onAddFromCamera={() => void handleCamera()}
+            onRemove={handleRemovePhoto}
+          />
           <View className="flex-row gap-3">
             <View className="flex-1">
               <Button label={editingId ? "Salvar edição" : "Salvar produto"} onPress={save} />
@@ -488,6 +560,19 @@ export function ProductsScreen() {
       )}
 
       {renderProductList()}
+      <ProductDetailModal
+        product={products.find((item) => item.id === detailProductId)}
+        isDark={isDark}
+        onClose={() => setDetailProductId(undefined)}
+        onEdit={(product) => {
+          setDetailProductId(undefined);
+          edit(product);
+        }}
+        onDelete={(product) => {
+          setDetailProductId(undefined);
+          confirmDelete(product);
+        }}
+      />
       <Modal
         visible={variantsOpen}
         transparent

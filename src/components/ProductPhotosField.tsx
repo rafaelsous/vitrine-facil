@@ -1,0 +1,102 @@
+import { Image, Pressable, ScrollView, Text, View } from "react-native";
+import { Camera, Images, X } from "lucide-react-native";
+
+import { MAX_PRODUCT_PHOTOS } from "../lib/photos";
+import { getThemeColors } from "../theme";
+import { Button } from "./Button";
+
+export type PhotoDraft = {
+  key: string;
+  uri: string;
+  /** Foto já salva no Supabase; ausente nas fotos recém-escolhidas. */
+  existingId?: string;
+  existingPath?: string;
+};
+
+type Props = {
+  photos: PhotoDraft[];
+  isDark: boolean;
+  onAddFromGallery: () => void;
+  onAddFromCamera: () => void;
+  onRemove: (photo: PhotoDraft) => void;
+};
+
+/** Seção "Fotos do produto" do formulário: miniaturas, capa e remoção. */
+export function ProductPhotosField({
+  photos,
+  isDark,
+  onAddFromGallery,
+  onAddFromCamera,
+  onRemove,
+}: Readonly<Props>) {
+  const colors = getThemeColors(isDark);
+  const atLimit = photos.length >= MAX_PRODUCT_PHOTOS;
+  return (
+    <View className="mb-4">
+      <Text className="mb-1 text-base font-semibold" style={{ color: colors.text }}>
+        Fotos do produto
+      </Text>
+      <Text className="mb-3 text-sm" style={{ color: colors.muted }}>
+        Até {MAX_PRODUCT_PHOTOS} fotos. A primeira é a foto principal, exibida nas listas.
+      </Text>
+      {photos.length > 0 && (
+        <ScrollView
+          horizontal
+          nestedScrollEnabled
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 10, paddingBottom: 4 }}
+          className="mb-3"
+        >
+          {photos.map((photo, index) => (
+            <View key={photo.key}>
+              <Image
+                source={{ uri: photo.uri }}
+                accessibilityLabel={
+                  index === 0 ? "Foto principal do produto" : `Foto ${index + 1} do produto`
+                }
+                style={{ width: 88, height: 88, borderRadius: 14 }}
+                resizeMode="cover"
+              />
+              {index === 0 && (
+                <View
+                  className="absolute bottom-1 left-1 rounded-full px-2 py-0.5"
+                  style={{ backgroundColor: colors.primary }}
+                >
+                  <Text className="text-xs font-bold" style={{ color: colors.onPrimary }}>
+                    Principal
+                  </Text>
+                </View>
+              )}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Remover foto ${index + 1} do produto`}
+                onPress={() => onRemove(photo)}
+                className="absolute -right-1 -top-1 min-h-[36px] min-w-[36px] items-center justify-center rounded-full"
+                style={{ backgroundColor: colors.danger }}
+              >
+                <X color="#FFFFFF" size={18} />
+              </Pressable>
+            </View>
+          ))}
+        </ScrollView>
+      )}
+      <View className="flex-row gap-3">
+        <View className="flex-1">
+          <Button label="Galeria" secondary disabled={atLimit} onPress={onAddFromGallery} />
+        </View>
+        <View className="flex-1">
+          <Button label="Câmera" secondary disabled={atLimit} onPress={onAddFromCamera} />
+        </View>
+      </View>
+      <View className="mt-2 flex-row items-center gap-2">
+        <Images color={colors.muted} size={16} />
+        <Camera color={colors.muted} size={16} />
+        <Text className="text-sm" style={{ color: colors.muted }}>
+          {atLimit
+            ? "Limite de fotos atingido. Remova uma para trocar."
+            : `${photos.length} de ${MAX_PRODUCT_PHOTOS} fotos`}
+        </Text>
+      </View>
+    </View>
+  );
+}

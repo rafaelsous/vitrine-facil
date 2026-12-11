@@ -6,13 +6,18 @@
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#5B21B6",
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "android": {
       "package": "com.vitrinefacil.app",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#5B21B6"
-      }
+      },
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "ios": {
       "bundleIdentifier": "com.vitrinefacil.app",
@@ -26,14 +31,15 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "O Vitrine Fácil usa suas fotos para escolher a logo da loja."
+          "photosPermission": "O Vitrine Fácil usa suas fotos para escolher a logo da loja e as fotos dos produtos.",
+          "cameraPermission": "O Vitrine Fácil usa a câmera para fotografar os produtos da loja."
         }
       ],
       [
         "expo-splash-screen",
         {
           "image": "./assets/splash-icon.png",
-          "imageWidth": 320,
+          "imageWidth": 260,
           "resizeMode": "contain",
           "backgroundColor": "#5B21B6",
           "dark": {
@@ -41,12 +47,19 @@
             "backgroundColor": "#5B21B6"
           }
         }
-      ]
+      ],
+      "./plugins/with-cmake-version"
     ],
     "icon": "./assets/icon.png",
     "scheme": "vitrinefacil",
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "41d124db-011a-407c-a7a5-e68b3ab55686"
+      }
+    },
+    "owner": "rafael.sousa"
   }
 }

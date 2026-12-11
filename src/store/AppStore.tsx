@@ -12,6 +12,9 @@ import {
 import { supabase } from "../lib/supabase";
 import { createRequestId } from "../lib/id";
 import { uploadStoreLogo } from "../lib/storeLogo";
+import type { ProductPhoto } from "../lib/photos";
+import * as FileSystem from "expo-file-system/legacy";
+import { decode } from "base64-arraybuffer";
 import { ProcessingOverlay } from "../components/ProcessingOverlay";
 
 export type User = { id: string; name: string; email: string };
@@ -35,6 +38,23 @@ export type Product = {
   color?: string | null;
   size?: string | null;
   variants: ProductVariant[];
+  photos: ProductPhoto[];
+};
+
+export type { ProductPhoto };
+
+/** Mudanças de foto aplicadas junto com o salvamento do produto. */
+export type ProductPhotoChanges = {
+  /** URIs locais das fotos novas (já comprimidas) para enviar ao Storage. */
+  newUris: string[];
+  /** Fotos salvas que o usuário removeu no formulário. */
+  removed: { id: string; path: string }[];
+  /** Quantas fotos salvas foram mantidas (define a posição das novas). */
+  keptCount: number;
+};
+
+export type ProductInput = Omit<Product, "id" | "photos"> & {
+  photoChanges?: ProductPhotoChanges;
 };
 export type Sale = {
   id: string;
@@ -139,6 +159,7 @@ type AppContextValue = {
   sales: Sale[];
   entries: FinanceEntry[];
   isStoreDataReady: boolean;
+  storeDataError?: string;
   isDark: boolean;
   toggleTheme: () => void;
   refreshCurrentUser: () => Promise<void>;
@@ -158,11 +179,11 @@ type AppContextValue = {
   logout: () => Promise<void>;
   addStore: (name: string, logoUri?: string) => Promise<void>;
   switchStore: (id: string) => Promise<void>;
-  addProduct: (p: Omit<Product, "id">) => Promise<void>;
+  addProduct: (p: ProductInput) => Promise<string | undefined>;
   addSale: (s: Omit<Sale, "id" | "date">) => Promise<void>;
   addEntry: (e: Omit<FinanceEntry, "id" | "date">) => Promise<void>;
   deleteProduct: (id: string) => Promise<void>;
-  updateProduct: (id: string, product: Omit<Product, "id">) => Promise<void>;
+  updateProduct: (id: string, product: ProductInput) => Promise<string | undefined>;
   updateStoreName: (id: string, name: string) => Promise<void>;
   updateStoreLogo: (id: string, logoUri: string) => Promise<void>;
   updateEntry: (id: string, entry: Pick<FinanceEntry, "description" | "amount">) => Promise<void>;
@@ -190,6 +211,71 @@ async function attachStoreLogo(userId: string, storeId: string, logoUri: string)
   return path;
 }
 
+/**
+ * Aplica as mudanças de foto depois que o produto já existe (precisa do ID
+ * para montar o caminho {store_id}/{product_id}/... no Storage).
+ * Retorna uma mensagem de aviso se alguma foto falhar — o produto em si
+ * já foi salvo, então não lançamos erro para não induzir cadastro duplicado.
+ */
+async function syncProductPhotos(
+  storeId: string,
+  productId: string,
+  changes?: ProductPhotoChanges,
+): Promise<string | undefined> {
+  if (!changes || (changes.newUris.length === 0 && changes.removed.length === 0)) {
+    return undefined;
+  }
+  try {
+    if (changes.removed.length > 0) {
+      const { error } = await supabase
+        .from("product_photos")
+        .delete()
+        .in(
+          "id",
+          changes.removed.map((photo) => photo.id),
+        );
+      if (error) throw error;
+      await supabase.storage
+        .from("product-photos")
+        .remove(changes.removed.map((photo) => photo.path));
+    }
+    for (const [index, uri] of changes.newUris.entries()) {
+      const path = `${storeId}/${productId}/${createRequestId()}.jpg`;
+      const base64 = await FileSystem.readAsStringAsync(uri, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+      const { error: uploadError } = await supabase.storage
+        .from("product-photos")
+        .upload(path, decode(base64), { contentType: "image/jpeg" });
+      if (uploadError) throw new Error(`envio do arquivo: ${uploadError.message}`);
+      const { error: insertError } = await supabase.from("product_photos").insert({
+        store_id: storeId,
+        product_id: productId,
+        storage_path: path,
+        position: changes.keptCount + index,
+      });
+      if (insertError) {
+        await supabase.storage.from("product-photos").remove([path]);
+        throw new Error(`registro da foto: ${insertError.message}`);
+      }
+    }
+    return undefined;
+  } catch (error) {
+    // Inclui o motivo técnico no aviso: sem ele, uma migration pendente ou
+    // uma policy recusando o upload viram um erro impossível de diagnosticar.
+    const reason =
+      error instanceof Error
+        ? error.message
+        : ((error as { message?: string })?.message ?? "erro desconhecido");
+    const hint = /bucket not found|relation .*product_photos.* does not exist|schema cache/i.test(
+      reason,
+    )
+      ? " Parece que a migration 0006 ainda não foi aplicada no Supabase."
+      : "";
+    return `O produto foi salvo, mas nem todas as fotos foram enviadas.${hint} Motivo: ${reason}`;
+  }
+}
+
 async function loadStoreData(storeId: string): Promise<StoreData> {
   const [productsResponse, salesResponse, entriesResponse] = await Promise.all([
     supabase.from("products").select("*").eq("store_id", storeId).order("created_at"),
@@ -213,8 +299,28 @@ async function loadStoreData(storeId: string): Promise<StoreData> {
     .select("*")
     .eq("store_id", storeId)
     .order("created_at");
-  if (variantsResponse.error) throw variantsResponse.error;
-  const variantRows = variantsResponse.data ?? [];
+  // Se a migration 0005 ainda não foi aplicada, a tabela não existe:
+  // a Home não pode ficar presa no skeleton por isso. Sem variações,
+  // o restante dos dados carrega normalmente.
+  const variantRows = variantsResponse.error ? [] : (variantsResponse.data ?? []);
+  const photosResponse = await supabase
+    .from("product_photos")
+    .select("*")
+    .eq("store_id", storeId)
+    .order("position")
+    .order("created_at");
+  // Sem a migration 0006 a tabela não existe: produtos carregam sem fotos.
+  const photoRows = photosResponse.error ? [] : (photosResponse.data ?? []);
+  const signedUrls = new Map<string, string>();
+  if (photoRows.length > 0) {
+    const { data: signed } = await supabase.storage.from("product-photos").createSignedUrls(
+      photoRows.map((row) => row.storage_path),
+      3600,
+    );
+    signed?.forEach((item) => {
+      if (item.path && item.signedUrl) signedUrls.set(item.path, item.signedUrl);
+    });
+  }
   const products = (productsResponse.data ?? []).map((row) => ({
     id: row.id,
     name: row.name,
@@ -228,6 +334,14 @@ async function loadStoreData(storeId: string): Promise<StoreData> {
     variants: variantRows
       .filter((variant) => variant.product_id === row.id)
       .map((variant) => ({ id: variant.id, label: variant.label, stock: variant.stock })),
+    photos: photoRows
+      .filter((photo) => photo.product_id === row.id)
+      .map((photo) => ({
+        id: photo.id,
+        path: photo.storage_path,
+        position: photo.position,
+        url: signedUrls.get(photo.storage_path),
+      })),
   }));
   const itemRows = itemsResponse.data ?? [];
   const sales = (salesResponse.data ?? []).map((row) => {
@@ -293,6 +407,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
   const [currentUser, setCurrentUser] = useState<User>();
   const [stores, setStores] = useState<Store[]>([]);
   const [storeData, setStoreData] = useState<Record<string, StoreData>>({});
+  const [storeDataError, setStoreDataError] = useState<string>();
   const [activeStoreId, setActiveStoreId] = useState<string>();
   const [isDark, setIsDark] = useState(false);
   const [isReady, setIsReady] = useState(false);
@@ -329,7 +444,17 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
           refreshStoreQueued.current.delete(storeId);
           const data = await loadStoreData(storeId);
           setStoreData((current) => ({ ...current, [storeId]: data }));
+          setStoreDataError(undefined);
         } while (refreshStoreQueued.current.has(storeId));
+      } catch (error) {
+        // Nunca deixar as telas presas no skeleton: registra o erro e,
+        // se ainda não há dados, libera a tela vazia com opção de tentar
+        // de novo (a Home mostra o aviso).
+        console.error("Falha ao carregar dados da loja", error);
+        setStoreDataError(getOperationErrorMessage(error, "carregar os dados da loja"));
+        setStoreData((current) =>
+          current[storeId] ? current : { ...current, [storeId]: emptyData },
+        );
       } finally {
         refreshStoreInFlight.current.delete(storeId);
         refreshStoreQueued.current.delete(storeId);
@@ -442,13 +567,15 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       refresh,
     );
     if (activeStoreId) {
-      ["products", "product_variants", "sales", "finance_entries"].forEach((table) => {
-        channel.on(
-          "postgres_changes",
-          { event: "*", schema: "public", table, filter: `store_id=eq.${activeStoreId}` },
-          () => void refreshStore(activeStoreId),
-        );
-      });
+      ["products", "product_variants", "product_photos", "sales", "finance_entries"].forEach(
+        (table) => {
+          channel.on(
+            "postgres_changes",
+            { event: "*", schema: "public", table, filter: `store_id=eq.${activeStoreId}` },
+            () => void refreshStore(activeStoreId),
+          );
+        },
+      );
       channel.on(
         "postgres_changes",
         { event: "*", schema: "public", table: "sale_items" },
@@ -476,6 +603,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       sales: activeData.sales,
       entries: activeData.entries,
       isStoreDataReady,
+      storeDataError,
       isDark,
       toggleTheme: () =>
         setIsDark((dark) => {
@@ -604,8 +732,8 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         }),
       addProduct: (product) =>
         withProcessing("Salvando produto...", async () => {
-          if (!activeStoreId) return;
-          const { error } = await supabase.rpc("save_product", {
+          if (!activeStoreId) return undefined;
+          const { data: productId, error } = await supabase.rpc("save_product", {
             p_store_id: activeStoreId,
             p_product_id: null,
             p_name: product.name,
@@ -621,21 +749,36 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             })),
           });
           if (error) throw error;
+          const photoWarning = productId
+            ? await syncProductPhotos(activeStoreId, productId, product.photoChanges)
+            : undefined;
           await refreshStore(activeStoreId);
+          return photoWarning;
         }),
       deleteProduct: (productId) =>
         withProcessing("Excluindo produto...", async () => {
+          const { data: photoRows } = await supabase
+            .from("product_photos")
+            .select("storage_path")
+            .eq("product_id", productId);
           const { error } = await supabase
             .from("products")
             .delete()
             .eq("id", productId)
             .eq("store_id", activeStoreId ?? "");
           if (error) throw error;
+          // As linhas de product_photos caem em cascata; os arquivos do
+          // Storage precisam ser removidos explicitamente.
+          if (photoRows && photoRows.length > 0) {
+            await supabase.storage
+              .from("product-photos")
+              .remove(photoRows.map((row) => row.storage_path));
+          }
           if (activeStoreId) await refreshStore(activeStoreId);
         }),
       updateProduct: (productId, product) =>
         withProcessing("Atualizando produto...", async () => {
-          if (!activeStoreId) return;
+          if (!activeStoreId) return undefined;
           const { error } = await supabase.rpc("save_product", {
             p_store_id: activeStoreId,
             p_product_id: productId,
@@ -652,7 +795,13 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             })),
           });
           if (error) throw error;
+          const photoWarning = await syncProductPhotos(
+            activeStoreId,
+            productId,
+            product.photoChanges,
+          );
           await refreshStore(activeStoreId);
+          return photoWarning;
         }),
       updateStoreName: (storeId, name) =>
         withProcessing("Atualizando loja...", async () => {
@@ -769,6 +918,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       activeStoreId,
       activeData,
       isStoreDataReady,
+      storeDataError,
       isDark,
       isRefreshing,
       processingCount,

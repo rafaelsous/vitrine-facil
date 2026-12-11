@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Alert, Text, View } from "react-native";
-import { Link2 } from "lucide-react-native";
+import { ArrowDownCircle, ArrowUpCircle, Link2, Scale } from "lucide-react-native";
 
 import {
   ActionLink,
@@ -18,7 +18,7 @@ import {
 } from "../components/UI";
 import { ListSkeleton, Skeleton } from "../components/Skeleton";
 import { DateField, formatDateBR } from "../components/DateField";
-import { filterEntriesByDate, summarizeEntries } from "../lib/financeFilter";
+import { filterEntries, summarizeEntries, type EntryType } from "../lib/financeFilter";
 
 import { FinanceEntry, useApp } from "../store/AppStore";
 import { errorMessage, notifyError, notifySuccess } from "../lib/toast";
@@ -38,6 +38,8 @@ export function FinanceScreen() {
   const [errors, setErrors] = useState<Errors>({});
   const [startDate, setStartDate] = useState<Date | null>(null);
   const [endDate, setEndDate] = useState<Date | null>(null);
+  // Tipos marcados no filtro; vazio = entradas e saídas.
+  const [typeFilter, setTypeFilter] = useState<EntryType[]>([]);
 
   const monthSummary = useMemo(() => {
     const now = new Date();
@@ -55,9 +57,10 @@ export function FinanceScreen() {
   }, [entries]);
 
   const hasDateFilter = Boolean(startDate || endDate);
+  const hasFilter = hasDateFilter || typeFilter.length > 0;
   const filteredEntries = useMemo(
-    () => filterEntriesByDate(entries, startDate, endDate),
-    [entries, startDate, endDate],
+    () => filterEntries(entries, startDate, endDate, typeFilter),
+    [entries, startDate, endDate, typeFilter],
   );
   const filteredSummary = useMemo(() => summarizeEntries(filteredEntries), [filteredEntries]);
 
@@ -69,9 +72,16 @@ export function FinanceScreen() {
     setEndDate(date);
     if (date && startDate && date < startDate) setStartDate(date);
   };
-  const clearDateFilter = () => {
+  const toggleTypeFilter = (entryType: EntryType) =>
+    setTypeFilter((current) =>
+      current.includes(entryType)
+        ? current.filter((item) => item !== entryType)
+        : [...current, entryType],
+    );
+  const clearFilters = () => {
     setStartDate(null);
     setEndDate(null);
+    setTypeFilter([]);
   };
 
   const scrollToForm = () => setScrollToTopSignal((signal) => signal + 1);
@@ -155,6 +165,13 @@ export function FinanceScreen() {
       ],
     );
 
+  let periodLabel = "";
+  if (hasDateFilter) {
+    const startLabel = startDate ? formatDateBR(startDate) : "Início";
+    const endLabel = endDate ? formatDateBR(endDate) : "hoje";
+    periodLabel = `${startLabel} até ${endLabel} · `;
+  }
+
   const renderEntries = () => {
     if (entries.length === 0) {
       return (
@@ -169,10 +186,10 @@ export function FinanceScreen() {
     if (filteredEntries.length === 0) {
       return (
         <EmptyState
-          title="Nada neste período"
-          message="Nenhuma movimentação entre as datas escolhidas. Ajuste o período ou limpe o filtro."
-          actionLabel="Limpar filtro de datas"
-          onAction={clearDateFilter}
+          title="Nada com esses filtros"
+          message="Nenhuma movimentação coincide com o período e o tipo escolhidos. Ajuste os filtros ou limpe todos."
+          actionLabel="Limpar filtros"
+          onAction={clearFilters}
         />
       );
     }
@@ -358,7 +375,7 @@ export function FinanceScreen() {
 
       <Card className="mb-4">
         <Text className="mb-3 text-base font-semibold" style={{ color: colors.text }}>
-          Filtrar por período
+          Filtrar movimentações
         </Text>
         <View className="flex-row gap-3">
           <DateField
@@ -374,22 +391,79 @@ export function FinanceScreen() {
             minimumDate={startDate ?? undefined}
           />
         </View>
-        {hasDateFilter && (
-          <>
-            <Text className="mt-3 text-base" style={{ color: colors.muted }}>
-              {startDate ? formatDateBR(startDate) : "Início"} até{" "}
-              {endDate ? formatDateBR(endDate) : "hoje"} · {filteredEntries.length}{" "}
-              {filteredEntries.length === 1 ? "movimentação" : "movimentações"} · Saldo{" "}
-              {money(filteredSummary.balance)} (entradas {money(filteredSummary.income)}, saídas{" "}
-              {money(filteredSummary.expenses)})
-            </Text>
-            <View className="mt-3">
-              <Button label="Limpar filtro de datas" onPress={clearDateFilter} secondary />
-            </View>
-          </>
+        <Text className="mb-2 mt-4 text-base font-semibold" style={{ color: colors.text }}>
+          Tipo de movimentação
+        </Text>
+        <View className="flex-row flex-wrap gap-y-2">
+          <Chip
+            label="Entradas"
+            selected={typeFilter.includes("income")}
+            onPress={() => toggleTypeFilter("income")}
+          />
+          <Chip
+            label="Saídas"
+            selected={typeFilter.includes("expense")}
+            onPress={() => toggleTypeFilter("expense")}
+          />
+        </View>
+        <Text className="mt-2 text-sm" style={{ color: colors.muted }}>
+          {typeFilter.length === 0
+            ? "Nenhum tipo marcado: entradas e saídas, respeitando o período."
+            : "A lista mostra só o que coincide com período e tipo marcados."}
+        </Text>
+        {hasFilter && (
+          <View className="mt-4">
+            <Button label="Limpar filtros" onPress={clearFilters} secondary />
+          </View>
         )}
       </Card>
       {renderEntries()}
+      {filteredEntries.length > 0 && (
+        <Card className="mb-4 mt-1">
+          <Text
+            accessibilityRole="header"
+            className="text-base font-bold"
+            style={{ color: colors.text }}
+          >
+            Resumo dos resultados
+          </Text>
+          <Text className="mb-4 mt-1 text-sm" style={{ color: colors.muted }}>
+            {periodLabel}
+            {filteredEntries.length}{" "}
+            {filteredEntries.length === 1 ? "movimentação exibida" : "movimentações exibidas"}
+            {hasFilter ? " com os filtros atuais" : " (sem filtros)"}
+          </Text>
+          <View className="flex-row gap-3">
+            <View className="flex-1 items-center">
+              <ArrowUpCircle color={colors.success} size={22} />
+              <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
+                Entradas
+              </Text>
+              <Text className="text-base font-bold" style={{ color: colors.success }}>
+                {money(filteredSummary.income)}
+              </Text>
+            </View>
+            <View className="flex-1 items-center">
+              <ArrowDownCircle color={colors.danger} size={22} />
+              <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
+                Saídas
+              </Text>
+              <Text className="text-base font-bold" style={{ color: colors.danger }}>
+                {money(filteredSummary.expenses)}
+              </Text>
+            </View>
+            <View className="flex-1 items-center">
+              <Scale color={colors.primaryText} size={22} />
+              <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
+                Saldo
+              </Text>
+              <Text className="text-base font-bold" style={{ color: colors.text }}>
+                {money(filteredSummary.balance)}
+              </Text>
+            </View>
+          </View>
+        </Card>
+      )}
     </Screen>
   );
 }
