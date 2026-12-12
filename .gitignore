@@ -13,3 +13,6 @@ android/
 ios/
 # Configuracao local do editor
 .vscode/
+
+# Vinculo local da CLI do Supabase
+supabase/.temp/
