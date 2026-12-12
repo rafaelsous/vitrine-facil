@@ -89,7 +89,9 @@ if (removerBucketLogos) {
   } else {
     const { error } = await supabase.storage.deleteBucket("store-logos");
     if (error) throw new Error(`Remover bucket store-logos: ${error.message}`);
-    console.log("\nBucket store-logos removido. Para voltar a enviar logos, rode de novo a migration 0003_store_logos.sql.");
+    console.log(
+      "\nBucket store-logos removido. Para voltar a enviar logos, rode de novo a migration 0003_store_logos.sql.",
+    );
   }
 }
 console.log(
