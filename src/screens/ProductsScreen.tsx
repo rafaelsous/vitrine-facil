@@ -590,7 +590,7 @@ export function ProductsScreen() {
         }}
         onDelete={(product) => {
           setDetailProductId(undefined);
-          confirmDelete(product);
+          void confirmDelete(product);
         }}
       />
       <Modal

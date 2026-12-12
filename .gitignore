@@ -7,3 +7,9 @@ dist/
 *.db
 
 coverage/
+
+# Gerados pelo prebuild (npx expo prebuild) — nao versionar
+android/
+ios/
+# Configuracao local do editor
+.vscode/

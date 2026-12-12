@@ -53,14 +53,14 @@ begin
   end if;
 
   -- Ordem respeitando as chaves estrangeiras.
-  delete from public.finance_entries;
-  delete from public.sale_payments;
-  delete from public.sale_items;
-  delete from public.sales;
-  delete from public.product_photos;
-  delete from public.product_variants;
-  delete from public.products;
-  delete from public.customers;
+  delete from public.finance_entries where true;
+  delete from public.sale_payments where true;
+  delete from public.sale_items where true;
+  delete from public.sales where true;
+  delete from public.product_photos where true;
+  delete from public.product_variants where true;
+  delete from public.products where true;
+  delete from public.customers where true;
 
   raise notice 'Dados de teste apagados. Usuários e lojas mantidos.';
 end $$;
@@ -185,17 +185,17 @@ begin
   end if;
 
   -- Ordem respeitando as chaves estrangeiras.
-  delete from public.finance_entries;
-  delete from public.sale_payments;
-  delete from public.sale_items;
-  delete from public.sales;
-  delete from public.product_photos;
-  delete from public.product_variants;
-  delete from public.products;
-  delete from public.customers;
-  delete from public.store_members;
-  delete from public.stores;
-  delete from auth.users; -- profiles cai em cascata
+  delete from public.finance_entries where true;
+  delete from public.sale_payments where true;
+  delete from public.sale_items where true;
+  delete from public.sales where true;
+  delete from public.product_photos where true;
+  delete from public.product_variants where true;
+  delete from public.products where true;
+  delete from public.customers where true;
+  delete from public.store_members where true;
+  delete from public.stores where true;
+  delete from auth.users where true; -- profiles cai em cascata
 
   raise notice 'Limpeza total concluída: banco vazio, nenhum login restante.';
 end $$;
