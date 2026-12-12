@@ -190,8 +190,20 @@ Android. No primeiro acesso, crie o usuário e a loja pelo próprio app.
 
 Depois de criar um usuário no app, `supabase/seed.sql` insere produtos,
 vendas e movimentações de exemplo. **Use apenas em desenvolvimento**: o
-seed usa o primeiro usuário/loja do banco e não deve ser executado no
-projeto com dados reais da loja.
+seed usa o primeiro usuário/loja do banco, só popula se a loja estiver
+sem produtos e não deve ser executado no projeto com dados reais da loja.
+
+Para executar pela CLI do Supabase no projeto linkado:
+
+```powershell
+npx supabase db query --linked --file supabase/seed.sql
+```
+
+Não use `db push --include-seed` para isso: se não houver migration
+pendente, o push responde "Remote database is up to date" e **não roda o
+seed**, sem mostrar erro. Alternativa: colar o conteúdo do arquivo no SQL
+Editor do Supabase e executar por lá. No banco local, `supabase db reset`
+aplica migrations e seed do zero.
 
 ## Segurança e integridade dos dados
 
@@ -346,6 +358,14 @@ aviso com "Tentar novamente" em vez de ficar no skeleton. Confira as
 variáveis `EXPO_PUBLIC_SUPABASE_URL`/`EXPO_PUBLIC_SUPABASE_KEY` no
 ambiente EAS do perfil usado e se as migrations foram aplicadas.
 
+### Logo/fotos piscando ao voltar para a tela
+
+As imagens do Storage usam URL assinada. Gerar uma URL nova a cada
+atualização fazia o app baixar a imagem de novo (a logo sumia e
+reaparecia). O app mantém cache das URLs assinadas enquanto válidas
+(`src/store/AppStore.tsx`), então a mesma imagem não é recarregada a
+cada refresh.
+
 ### Build local no Windows: "Filename longer than 260 characters"
 
 O Ninja/CMake 3.22.1 (padrão do AGP) falha com caminhos longos nos
@@ -397,6 +417,26 @@ dela depois):
 5. Abra o app logado e confira: Home zerada, sem produtos/vendas e sem
    o usuário/lojas de teste. Limpe a variável com a chave service_role
    do terminal ao terminar.
+
+### Limpeza pela CLI do Supabase
+
+Não há um comando único da CLI que apague dados e usuário; o caminho é
+combinar os scripts acima. O Storage é o passo 2 (script Node). O banco
+pode ser limpo pela CLI com:
+
+```powershell
+npx supabase db query --linked --file supabase/scripts/limpar-dados-de-teste.sql
+```
+
+Atenção: rodar o arquivo como está **não apaga nada** — as travas de
+confirmação (`'NAO'` → `'APAGAR'`/`'APAGAR-TUDO'`) estão dentro do
+script e precisam ser editadas antes, conferindo a pré-visualização
+(contagens e e-mails) da parte escolhida. Para não editar o arquivo do
+projeto, prefira o SQL Editor colando só a parte desejada. Apagar um
+usuário específico também é SQL (Parte 4; Parte 6 para todos) ou o
+painel em Authentication → Users — a CLI não tem comando próprio para
+isso. Nunca rode a Parte 6 depois do cadastro real: ela apaga também o
+usuário e a loja recém-criados.
 
 ## Limitações conhecidas
 

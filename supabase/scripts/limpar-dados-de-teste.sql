@@ -28,17 +28,38 @@
 -- ============================================================
 -- PARTE 1 — Pré-visualização (somente leitura)
 -- ============================================================
-select 'products' as tabela, count(*) as registros from public.products
-union all select 'product_variants', count(*) from public.product_variants
-union all select 'product_photos', count(*) from public.product_photos
-union all select 'sales', count(*) from public.sales
-union all select 'sale_items', count(*) from public.sale_items
-union all select 'finance_entries', count(*) from public.finance_entries
-union all select 'sale_payments', count(*) from public.sale_payments
-union all select 'customers', count(*) from public.customers
-union all select 'stores (mantidas)', count(*) from public.stores
-union all select 'profiles (mantidos)', count(*) from public.profiles
-union all select 'auth.users (logins mantidos)', count(*) from auth.users;
+select 'products' as tabela, count(*) as registros
+from public.products
+union all
+select 'product_variants', count(*)
+from public.product_variants
+union all
+select 'product_photos', count(*)
+from public.product_photos
+union all
+select 'sales', count(*)
+from public.sales
+union all
+select 'sale_items', count(*)
+from public.sale_items
+union all
+select 'finance_entries', count(*)
+from public.finance_entries
+union all
+select 'sale_payments', count(*)
+from public.sale_payments
+union all
+select 'customers', count(*)
+from public.customers
+union all
+select 'stores (mantidas)', count(*)
+from public.stores
+union all
+select 'profiles (mantidos)', count(*)
+from public.profiles
+union all
+select 'auth.users (logins mantidos)', count(*)
+from auth.users;
 
 -- ============================================================
 -- PARTE 2 — Limpeza (só executa com a confirmação trocada)
@@ -68,12 +89,23 @@ end $$;
 -- ============================================================
 -- PARTE 3 — Conferência (tudo zerado, lojas/usuários intactos)
 -- ============================================================
-select 'products' as tabela, count(*) as registros from public.products
-union all select 'sales', count(*) from public.sales
-union all select 'finance_entries', count(*) from public.finance_entries
-union all select 'product_photos', count(*) from public.product_photos
-union all select 'stores (mantidas)', count(*) from public.stores
-union all select 'profiles (mantidos)', count(*) from public.profiles;
+select 'products' as tabela, count(*) as registros
+from public.products
+union all
+select 'sales', count(*)
+from public.sales
+union all
+select 'finance_entries', count(*)
+from public.finance_entries
+union all
+select 'product_photos', count(*)
+from public.product_photos
+union all
+select 'stores (mantidas)', count(*)
+from public.stores
+union all
+select 'profiles (mantidos)', count(*)
+from public.profiles;
 
 -- ============================================================
 -- PARTE 4 — Remover o usuário de teste e as lojas dele
@@ -90,8 +122,10 @@ union all select 'profiles (mantidos)', count(*) from public.profiles;
 -- Pré-visualização: confira se é mesmo o usuário/lojas de teste.
 select p.email, s.name as loja
 from public.profiles p
-left join public.stores s on s.owner_id = p.id
-where lower(p.email) = lower('teste@exemplo.com'); -- <<< e-mail do usuário de teste
+    left join public.stores s on s.owner_id = p.id
+where
+    lower(p.email) = lower('teste@exemplo.com');
+-- <<< e-mail do usuário de teste
 
 do $$
 declare
@@ -141,6 +175,7 @@ end $$;
 
 -- Conferência: o usuário de teste some; os demais permanecem.
 select email from public.profiles order by email;
+
 select name as lojas_restantes from public.stores order by name;
 
 -- ============================================================
@@ -173,7 +208,10 @@ end $$;
 -- usado continua bloqueado para novo cadastro mesmo com as tabelas
 -- do app vazias.
 -- Pré-visualização: os e-mails de login que serão apagados.
-select email as logins_que_serao_apagados from auth.users order by email;
+select
+    email as logins_que_serao_apagados
+from auth.users
+order by email;
 
 do $$
 declare
@@ -201,10 +239,23 @@ begin
 end $$;
 
 -- Conferência final: tudo deve estar zerado.
-select 'auth.users' as tabela, count(*) as registros from auth.users
-union all select 'profiles', count(*) from public.profiles
-union all select 'stores', count(*) from public.stores
-union all select 'products', count(*) from public.products
-union all select 'customers', count(*) from public.customers
-union all select 'sales', count(*) from public.sales
-union all select 'finance_entries', count(*) from public.finance_entries;
+select 'auth.users' as tabela, count(*) as registros
+from auth.users
+union all
+select 'profiles', count(*)
+from public.profiles
+union all
+select 'stores', count(*)
+from public.stores
+union all
+select 'products', count(*)
+from public.products
+union all
+select 'customers', count(*)
+from public.customers
+union all
+select 'sales', count(*)
+from public.sales
+union all
+select 'finance_entries', count(*)
+from public.finance_entries;

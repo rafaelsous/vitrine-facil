@@ -17,6 +17,39 @@ import * as FileSystem from "expo-file-system/legacy";
 import { decode } from "base64-arraybuffer";
 import { ProcessingOverlay } from "../components/ProcessingOverlay";
 
+/**
+ * Cache de URLs assinadas (logo e fotos). Cada URL nova faz o React
+ * Native baixar a imagem de novo, então gerar uma a cada refresh
+ * causava o "pisca" da logo na Home ao voltar para a tela. Reutilizar
+ * a mesma URL enquanto ela for válida mantém a imagem em cache.
+ */
+const SIGNED_URL_TTL_SECONDS = 3600;
+const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
+
+function cachedSignedUrl(bucket: string, path: string): string | undefined {
+  const entry = signedUrlCache.get(`${bucket}:${path}`);
+  // Margem de 5 minutos para nunca entregar URL prestes a expirar.
+  if (entry && entry.expiresAt - Date.now() > 5 * 60 * 1000) return entry.url;
+  return undefined;
+}
+
+function rememberSignedUrl(bucket: string, path: string, url: string) {
+  signedUrlCache.set(`${bucket}:${path}`, {
+    url,
+    expiresAt: Date.now() + SIGNED_URL_TTL_SECONDS * 1000,
+  });
+}
+
+async function signedUrlFor(bucket: string, path: string): Promise<string | undefined> {
+  const cached = cachedSignedUrl(bucket, path);
+  if (cached) return cached;
+  const { data } = await supabase.storage
+    .from(bucket)
+    .createSignedUrl(path, SIGNED_URL_TTL_SECONDS);
+  if (data?.signedUrl) rememberSignedUrl(bucket, path, data.signedUrl);
+  return data?.signedUrl;
+}
+
 export type User = { id: string; name: string; email: string };
 export type Store = {
   id: string;
@@ -351,13 +384,21 @@ async function loadStoreData(storeId: string): Promise<StoreData> {
   // Sem a migration 0006 a tabela não existe: produtos carregam sem fotos.
   const photoRows = photosResponse.error ? [] : (photosResponse.data ?? []);
   const signedUrls = new Map<string, string>();
-  if (photoRows.length > 0) {
-    const { data: signed } = await supabase.storage.from("product-photos").createSignedUrls(
-      photoRows.map((row) => row.storage_path),
-      3600,
-    );
+  const pathsToSign: string[] = [];
+  photoRows.forEach((row) => {
+    const cached = cachedSignedUrl("product-photos", row.storage_path);
+    if (cached) signedUrls.set(row.storage_path, cached);
+    else pathsToSign.push(row.storage_path);
+  });
+  if (pathsToSign.length > 0) {
+    const { data: signed } = await supabase.storage
+      .from("product-photos")
+      .createSignedUrls(pathsToSign, SIGNED_URL_TTL_SECONDS);
     signed?.forEach((item) => {
-      if (item.path && item.signedUrl) signedUrls.set(item.path, item.signedUrl);
+      if (item.path && item.signedUrl) {
+        signedUrls.set(item.path, item.signedUrl);
+        rememberSignedUrl("product-photos", item.path, item.signedUrl);
+      }
     });
   }
   const products = (productsResponse.data ?? []).map((row) => ({
@@ -464,10 +505,8 @@ async function loadUser(userId: string): Promise<{ user?: User; stores: Store[] 
   const storesWithUrls = await Promise.all(
     stores.map(async (store) => {
       if (!store.logoPath) return store;
-      const { data } = await supabase.storage
-        .from("store-logos")
-        .createSignedUrl(store.logoPath, 3600);
-      return { ...store, logoUrl: data?.signedUrl };
+      const logoUrl = await signedUrlFor("store-logos", store.logoPath);
+      return { ...store, logoUrl };
     }),
   );
   return { user: profileResponse.data, stores: storesWithUrls };
