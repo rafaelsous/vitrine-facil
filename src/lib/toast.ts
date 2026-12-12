@@ -8,7 +8,7 @@
  * deixando o toast quebrado e sem ícone.
  *
  * Sucesso/erro/informação/aviso viram toast; confirmações destrutivas
- * continuam em Alert, que exige uma decisão explícita.
+ * usam o popup próprio (src/lib/confirm.ts), que exige decisão explícita.
  */
 export type ToastType = "success" | "error" | "info" | "warning";
 export type ToastItem = {

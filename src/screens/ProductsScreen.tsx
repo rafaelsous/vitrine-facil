@@ -1,5 +1,14 @@
 import { useMemo, useState } from "react";
-import { Alert, Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import {
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { ChevronRight, Minus, Plus, Search, TriangleAlert } from "lucide-react-native";
 
 import {
@@ -17,10 +26,13 @@ import {
 } from "../components/UI";
 import { ListSkeleton } from "../components/Skeleton";
 import { errorMessage, notifyError, notifySuccess, notifyWarning } from "../lib/toast";
+import { confirmAction } from "../lib/confirm";
 import { pickProductPhotosFromGallery, takeProductPhoto } from "../lib/productPhotos";
 import { ProductPhotosField, type PhotoDraft } from "../components/ProductPhotosField";
 import { ProductThumbnail } from "../components/ProductThumbnail";
 import { ProductDetailModal } from "../components/DetailModals";
+import { ListPaginationFooter } from "../components/ListPaginationFooter";
+import { useIncrementalList } from "../components/useIncrementalList";
 import { validateProductForm, type ProductFormErrors } from "../lib/productForm";
 import { isLowStock, isOutOfStock, matchesStockFilter, type StockFilter } from "../lib/stock";
 
@@ -77,6 +89,8 @@ export function ProductsScreen() {
       ).includes(normalizedQuery);
     });
   }, [products, query, stockFilter]);
+
+  const productList = useIncrementalList(filteredProducts, `${query}|${stockFilter}`);
 
   const scrollToForm = () => setScrollToTopSignal((signal) => signal + 1);
 
@@ -227,26 +241,20 @@ export function ProductsScreen() {
     }
   };
 
-  const confirmDelete = (product: Product) =>
-    Alert.alert(
-      "Excluir produto",
-      `Deseja remover "${product.name}"? Produtos já vendidos não podem ser excluídos.`,
-      [
-        { text: "Cancelar", style: "cancel" },
-        {
-          text: "Excluir",
-          style: "destructive",
-          onPress: () =>
-            void deleteProduct(product.id)
-              .then(() => notifySuccess("Produto excluído."))
-              .catch((error) =>
-                notifyError(
-                  error instanceof Error ? error.message : "Não foi possível excluir o produto.",
-                ),
-              ),
-        },
-      ],
-    );
+  const confirmDelete = async (product: Product) => {
+    const confirmed = await confirmAction({
+      title: "Excluir produto",
+      message: `Deseja remover "${product.name}"? Produtos já vendidos não podem ser excluídos.`,
+      confirmLabel: "Excluir",
+      destructive: true,
+    });
+    if (!confirmed) return;
+    void deleteProduct(product.id)
+      .then(() => notifySuccess("Produto excluído."))
+      .catch((error) =>
+        notifyError(error instanceof Error ? error.message : "Não foi possível excluir o produto."),
+      );
+  };
 
   if (!isStoreDataReady) {
     return (
@@ -303,78 +311,90 @@ export function ProductsScreen() {
         />
       );
     }
-    return filteredProducts.map((product) => {
-      const isOut = product.stock === 0;
-      const isLow = !isOut && product.stock <= product.lowStockAt;
-      let stockColor: string = colors.success;
-      if (isOut) stockColor = colors.danger;
-      else if (isLow) stockColor = colors.warning;
-      const details = [product.category, product.color].filter(Boolean).join(" · ");
-      const variantSummary = product.variants
-        .map((variant) => `${variant.label}: ${variant.stock}`)
-        .join(" · ");
-      return (
-        <Pressable
-          key={product.id}
-          accessibilityRole="button"
-          accessibilityLabel={`Ver detalhes de ${product.name}`}
-          onPress={() => setDetailProductId(product.id)}
-          android_ripple={{ color: colors.selectedSurface }}
-        >
-          <Card className="mb-4">
-            <View className="flex-row items-start justify-between gap-3">
-              <ProductThumbnail
-                photos={product.photos}
-                isDark={isDark}
-                productName={product.name}
-              />
-              <View className="flex-1">
-                <Text className="text-lg font-bold" style={{ color: colors.text }}>
-                  {product.name}
-                </Text>
-                <Text className="mt-1 text-base" style={{ color: colors.muted }}>
-                  {details}
-                </Text>
-                {variantSummary ? (
-                  <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
-                    Tamanhos — {variantSummary}
-                  </Text>
-                ) : null}
-                <Text className="mt-2 text-lg font-bold" style={{ color: colors.primaryText }}>
-                  {money(product.price)}
-                </Text>
-              </View>
-              <View className="items-end">
-                <Text className="text-lg font-bold" style={{ color: stockColor }}>
-                  {product.stock} un.
-                </Text>
-                {(isOut || isLow) && (
-                  <View className="mt-1 flex-row items-center gap-1">
-                    <TriangleAlert color={isOut ? colors.danger : colors.warning} size={16} />
-                    <Text
-                      className="text-sm font-semibold"
-                      style={{ color: isOut ? colors.danger : colors.warning }}
-                    >
-                      {isOut ? "Esgotado" : "Estoque baixo"}
+    return (
+      <>
+        {productList.visibleItems.map((product) => {
+          const isOut = product.stock === 0;
+          const isLow = !isOut && product.stock <= product.lowStockAt;
+          let stockColor: string = colors.success;
+          if (isOut) stockColor = colors.danger;
+          else if (isLow) stockColor = colors.warning;
+          const details = [product.category, product.color].filter(Boolean).join(" · ");
+          const variantSummary = product.variants
+            .map((variant) => `${variant.label}: ${variant.stock}`)
+            .join(" · ");
+          return (
+            <Pressable
+              key={product.id}
+              accessibilityRole="button"
+              accessibilityLabel={`Ver detalhes de ${product.name}`}
+              onPress={() => setDetailProductId(product.id)}
+              android_ripple={{ color: colors.selectedSurface }}
+            >
+              <Card className="mb-4">
+                <View className="flex-row items-start justify-between gap-3">
+                  <ProductThumbnail
+                    photos={product.photos}
+                    isDark={isDark}
+                    productName={product.name}
+                  />
+                  <View className="flex-1">
+                    <Text className="text-lg font-bold" style={{ color: colors.text }}>
+                      {product.name}
+                    </Text>
+                    <Text className="mt-1 text-base" style={{ color: colors.muted }}>
+                      {details}
+                    </Text>
+                    {variantSummary ? (
+                      <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
+                        Tamanhos — {variantSummary}
+                      </Text>
+                    ) : null}
+                    <Text className="mt-2 text-lg font-bold" style={{ color: colors.primaryText }}>
+                      {money(product.price)}
                     </Text>
                   </View>
-                )}
-              </View>
-            </View>
-            <View className="mt-2 flex-row items-center gap-1">
-              <Text className="text-sm font-semibold" style={{ color: colors.primaryText }}>
-                Ver detalhes
-              </Text>
-              <ChevronRight color={colors.primaryText} size={16} />
-            </View>
-          </Card>
-        </Pressable>
-      );
-    });
+                  <View className="items-end">
+                    <Text className="text-lg font-bold" style={{ color: stockColor }}>
+                      {product.stock} un.
+                    </Text>
+                    {(isOut || isLow) && (
+                      <View className="mt-1 flex-row items-center gap-1">
+                        <TriangleAlert color={isOut ? colors.danger : colors.warning} size={16} />
+                        <Text
+                          className="text-sm font-semibold"
+                          style={{ color: isOut ? colors.danger : colors.warning }}
+                        >
+                          {isOut ? "Esgotado" : "Estoque baixo"}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                </View>
+                <View className="mt-2 flex-row items-center gap-1">
+                  <Text className="text-sm font-semibold" style={{ color: colors.primaryText }}>
+                    Ver detalhes
+                  </Text>
+                  <ChevronRight color={colors.primaryText} size={16} />
+                </View>
+              </Card>
+            </Pressable>
+          );
+        })}
+        <ListPaginationFooter
+          visibleCount={productList.visibleCount}
+          totalCount={productList.totalCount}
+          hasMore={productList.hasMore}
+          isDark={isDark}
+          onLoadMore={productList.loadMore}
+          itemLabel="produtos"
+        />
+      </>
+    );
   };
 
   return (
-    <Screen scroll scrollToTopSignal={scrollToTopSignal}>
+    <Screen scroll scrollToTopSignal={scrollToTopSignal} onNearEnd={productList.loadMore}>
       <Title
         subtitle={
           products.length === 1 ? "1 produto cadastrado" : `${products.length} produtos cadastrados`
@@ -579,7 +599,11 @@ export function ProductsScreen() {
         animationType="slide"
         onRequestClose={() => setVariantsOpen(false)}
       >
-        <View className="flex-1 justify-end" style={{ backgroundColor: "rgba(0,0,0,0.45)" }}>
+        <KeyboardAvoidingView
+          className="flex-1 justify-end"
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={{ backgroundColor: "rgba(0,0,0,0.45)" }}
+        >
           <View
             className="max-h-[85%] rounded-t-3xl px-5 pb-6 pt-5"
             style={{ backgroundColor: colors.background }}
@@ -683,7 +707,7 @@ export function ProductsScreen() {
               </View>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </Screen>
   );

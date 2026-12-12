@@ -1,0 +1,61 @@
+/** Clientes: máscara de telefone/WhatsApp e resumo do histórico. */
+
+type CustomerSale = {
+  customerId?: string | null;
+  productId: string;
+  quantity: number;
+  total: number;
+};
+
+type CustomerProduct = { id: string; category: string };
+
+/**
+ * Máscara simples de telefone brasileiro enquanto digita:
+ * "11987654321" -> "(11) 98765-4321"; fixo "(11) 3456-7890".
+ */
+export function formatPhoneInput(value: string): string {
+  const digits = value.replace(/\D/g, "").slice(0, 11);
+  if (digits.length <= 2) return digits ? `(${digits}` : "";
+  const area = digits.slice(0, 2);
+  const rest = digits.slice(2);
+  if (rest.length <= 4) return `(${area}) ${rest}`;
+  if (rest.length <= 8) return `(${area}) ${rest.slice(0, 4)}-${rest.slice(4)}`;
+  return `(${area}) ${rest.slice(0, 5)}-${rest.slice(5)}`;
+}
+
+export type CustomerStats = {
+  purchaseCount: number;
+  totalPurchased: number;
+  /** Categoria com mais unidades compradas (undefined sem compras). */
+  topCategory?: string;
+};
+
+/** Resumo do histórico de compras do cliente, das vendas vinculadas. */
+export function customerStats(
+  sales: CustomerSale[],
+  products: CustomerProduct[],
+  customerId: string,
+): CustomerStats {
+  const own = sales.filter((sale) => sale.customerId === customerId);
+  const categoryByProduct = new Map(products.map((product) => [product.id, product.category]));
+  const unitsByCategory = new Map<string, number>();
+  for (const sale of own) {
+    const category = categoryByProduct.get(sale.productId);
+    if (category) {
+      unitsByCategory.set(category, (unitsByCategory.get(category) ?? 0) + sale.quantity);
+    }
+  }
+  let topCategory: string | undefined;
+  let topUnits = 0;
+  for (const [category, units] of unitsByCategory) {
+    if (units > topUnits) {
+      topCategory = category;
+      topUnits = units;
+    }
+  }
+  return {
+    purchaseCount: own.length,
+    totalPurchased: Math.round(own.reduce((sum, sale) => sum + sale.total, 0) * 100) / 100,
+    topCategory,
+  };
+}

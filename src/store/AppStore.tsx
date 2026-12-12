@@ -56,6 +56,20 @@ export type ProductPhotoChanges = {
 export type ProductInput = Omit<Product, "id" | "photos"> & {
   photoChanges?: ProductPhotoChanges;
 };
+export type Customer = {
+  id: string;
+  name: string;
+  phone?: string | null;
+  notes?: string | null;
+};
+
+export type SalePayment = {
+  id: string;
+  amount: number;
+  method: string;
+  paidAt: string;
+};
+
 export type Sale = {
   id: string;
   productId: string;
@@ -66,6 +80,13 @@ export type Sale = {
   payment: string;
   date: string;
   clientRequestId?: string;
+  /** Cliente da venda; null só em vendas antigas (legado). */
+  customerId?: string | null;
+  /** Vencimento do fiado (yyyy-MM-dd); null fora do fiado. */
+  dueDate?: string | null;
+  /** Quanto já foi recebido desta venda. */
+  amountPaid: number;
+  payments: SalePayment[];
 };
 export type FinanceEntry = {
   id: string;
@@ -75,7 +96,12 @@ export type FinanceEntry = {
   date: string;
   saleId?: string | null;
 };
-type StoreData = { products: Product[]; sales: Sale[]; entries: FinanceEntry[] };
+type StoreData = {
+  products: Product[];
+  sales: Sale[];
+  entries: FinanceEntry[];
+  customers: Customer[];
+};
 type RegisterResult = { ok: boolean; message?: string };
 
 function getAuthErrorMessage(error: unknown, fallback: string) {
@@ -136,6 +162,14 @@ function getOperationErrorMessage(error: unknown, operation: string) {
     "nome do produto",
     "categoria do produto",
     "preço válido",
+    "selecione o cliente",
+    "cliente selecionado",
+    "vencimento do fiado",
+    "pagamentos registrados",
+    "só vendas no fiado",
+    "já está quitado",
+    "valor de pagamento",
+    "saldo a receber",
   ];
   if (knownMessages.some((known) => message.includes(known)) && operationError?.message) {
     return operationError.message;
@@ -158,6 +192,7 @@ type AppContextValue = {
   products: Product[];
   sales: Sale[];
   entries: FinanceEntry[];
+  customers: Customer[];
   isStoreDataReady: boolean;
   storeDataError?: string;
   isDark: boolean;
@@ -190,9 +225,13 @@ type AppContextValue = {
   deleteEntry: (id: string) => Promise<void>;
   updateSale: (id: string, sale: Omit<Sale, "id" | "date">) => Promise<void>;
   deleteSale: (id: string) => Promise<void>;
+  addCustomer: (customer: Omit<Customer, "id">) => Promise<Customer>;
+  updateCustomer: (id: string, customer: Omit<Customer, "id">) => Promise<void>;
+  deleteCustomer: (id: string) => Promise<void>;
+  registerSalePayment: (saleId: string, amount: number, method: string) => Promise<number>;
 };
 const Ctx = createContext<AppContextValue | null>(null);
-const emptyData: StoreData = { products: [], sales: [], entries: [] };
+const emptyData: StoreData = { products: [], sales: [], entries: [], customers: [] };
 
 async function attachStoreLogo(userId: string, storeId: string, logoUri: string) {
   const { body, path } = await uploadStoreLogo(userId, storeId, logoUri);
@@ -343,6 +382,26 @@ async function loadStoreData(storeId: string): Promise<StoreData> {
         url: signedUrls.get(photo.storage_path),
       })),
   }));
+  const customersResponse = await supabase
+    .from("customers")
+    .select("*")
+    .eq("store_id", storeId)
+    .order("name");
+  // Sem a migration 0008 as tabelas não existem: o restante carrega e
+  // clientes/fiados aparecem vazios até a migration ser aplicada.
+  const customerRows = customersResponse.error ? [] : (customersResponse.data ?? []);
+  const paymentsResponse = await supabase
+    .from("sale_payments")
+    .select("*")
+    .eq("store_id", storeId)
+    .order("paid_at");
+  const paymentRows = paymentsResponse.error ? [] : (paymentsResponse.data ?? []);
+  const customers = customerRows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    phone: row.phone,
+    notes: row.notes,
+  }));
   const itemRows = itemsResponse.data ?? [];
   const sales = (salesResponse.data ?? []).map((row) => {
     const item = itemRows.find((candidate) => candidate.sale_id === row.id);
@@ -355,6 +414,17 @@ async function loadStoreData(storeId: string): Promise<StoreData> {
       total: Number(row.total),
       payment: row.payment,
       date: row.date,
+      customerId: row.customer_id ?? null,
+      dueDate: row.due_date ?? null,
+      amountPaid: Number(row.amount_paid ?? row.total),
+      payments: paymentRows
+        .filter((payment) => payment.sale_id === row.id)
+        .map((payment) => ({
+          id: payment.id,
+          amount: Number(payment.amount),
+          method: payment.method,
+          paidAt: payment.paid_at,
+        })),
     };
   });
   const entries = (entriesResponse.data ?? []).map((row) => ({
@@ -365,7 +435,7 @@ async function loadStoreData(storeId: string): Promise<StoreData> {
     date: row.date,
     saleId: row.sale_id,
   }));
-  return { products, sales, entries };
+  return { products, sales, entries, customers };
 }
 
 async function loadUser(userId: string): Promise<{ user?: User; stores: Store[] }> {
@@ -567,15 +637,21 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       refresh,
     );
     if (activeStoreId) {
-      ["products", "product_variants", "product_photos", "sales", "finance_entries"].forEach(
-        (table) => {
-          channel.on(
-            "postgres_changes",
-            { event: "*", schema: "public", table, filter: `store_id=eq.${activeStoreId}` },
-            () => void refreshStore(activeStoreId),
-          );
-        },
-      );
+      [
+        "products",
+        "product_variants",
+        "product_photos",
+        "sales",
+        "finance_entries",
+        "customers",
+        "sale_payments",
+      ].forEach((table) => {
+        channel.on(
+          "postgres_changes",
+          { event: "*", schema: "public", table, filter: `store_id=eq.${activeStoreId}` },
+          () => void refreshStore(activeStoreId),
+        );
+      });
       channel.on(
         "postgres_changes",
         { event: "*", schema: "public", table: "sale_items" },
@@ -602,6 +678,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       products: activeData.products,
       sales: activeData.sales,
       entries: activeData.entries,
+      customers: activeData.customers,
       isStoreDataReady,
       storeDataError,
       isDark,
@@ -636,12 +713,23 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
                 "Não foi possível criar a conta. Tente novamente.",
               ),
             };
-          if (!data.session)
+          if (!data.session) {
+            // Sem sessão após o signUp há dois casos: confirmação de
+            // e-mail ativada no Supabase (usuário criado, aguardando
+            // confirmação — identities preenchido) ou e-mail já
+            // cadastrado (resposta ofuscada, identities vazio).
+            if (data.user?.identities?.length)
+              return {
+                ok: true,
+                message:
+                  "Conta criada! Enviamos um e-mail de confirmação: confirme e depois toque em 'Já tenho um usuário' para entrar. No primeiro acesso, cadastre sua loja na aba Conta.",
+              };
             return {
               ok: false,
               message:
-                "O cadastro não foi concluído. Se este e-mail já foi usado, toque em 'Já tenho um usuário' para entrar.",
+                "Este e-mail já está cadastrado. Toque em 'Já tenho um usuário' para entrar.",
             };
+          }
           if (!data.user) return { ok: false, message: "Não foi possível criar o usuário." };
           const userId = data.user.id;
           // Cria loja + vínculo de dono numa única transação no banco.
@@ -872,6 +960,8 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             p_payment: sale.payment,
             p_client_request_id: sale.clientRequestId ?? createRequestId(),
             p_variant_id: sale.variantId ?? null,
+            p_customer_id: sale.customerId ?? null,
+            p_due_date: sale.dueDate ?? null,
           });
           if (error) throw error;
           await refreshStore(activeStoreId);
@@ -886,6 +976,8 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             p_total: sale.total,
             p_payment: sale.payment,
             p_variant_id: sale.variantId ?? null,
+            p_customer_id: sale.customerId ?? null,
+            p_due_date: sale.dueDate ?? null,
           });
           if (error) throw error;
           await refreshStore(activeStoreId);
@@ -896,6 +988,62 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
           const { error } = await supabase.rpc("delete_sale", { p_sale_id: saleId });
           if (error) throw error;
           await refreshStore(activeStoreId);
+        }),
+      addCustomer: (customer) =>
+        withProcessing("Salvando cliente...", async () => {
+          if (!activeStoreId) throw new Error("Nenhuma loja ativa.");
+          const { data, error } = await supabase
+            .from("customers")
+            .insert({
+              store_id: activeStoreId,
+              name: customer.name.trim(),
+              phone: customer.phone?.trim() || null,
+              notes: customer.notes?.trim() || null,
+            })
+            .select("id, name, phone, notes")
+            .single();
+          if (error) throw error;
+          await refreshStore(activeStoreId);
+          return data as Customer;
+        }),
+      updateCustomer: (customerId, customer) =>
+        withProcessing("Atualizando cliente...", async () => {
+          const { data, error } = await supabase
+            .from("customers")
+            .update({
+              name: customer.name.trim(),
+              phone: customer.phone?.trim() || null,
+              notes: customer.notes?.trim() || null,
+            })
+            .eq("id", customerId)
+            .eq("store_id", activeStoreId ?? "")
+            .select("id");
+          if (error) throw error;
+          if (!data?.length) throw new Error("Cliente não encontrado nesta loja.");
+          if (activeStoreId) await refreshStore(activeStoreId);
+        }),
+      deleteCustomer: (customerId) =>
+        withProcessing("Excluindo cliente...", async () => {
+          const { data, error } = await supabase
+            .from("customers")
+            .delete()
+            .eq("id", customerId)
+            .eq("store_id", activeStoreId ?? "")
+            .select("id");
+          if (error) throw error;
+          if (!data?.length) throw new Error("Cliente não encontrado nesta loja.");
+          if (activeStoreId) await refreshStore(activeStoreId);
+        }),
+      registerSalePayment: (saleId, amount, method) =>
+        withProcessing("Registrando pagamento...", async () => {
+          const { data, error } = await supabase.rpc("register_sale_payment", {
+            p_sale_id: saleId,
+            p_amount: amount,
+            p_method: method,
+          });
+          if (error) throw error;
+          if (activeStoreId) await refreshStore(activeStoreId);
+          return Number(data ?? 0);
         }),
       addEntry: (entry) =>
         withProcessing("Salvando movimentação...", async () => {

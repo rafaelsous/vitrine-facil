@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Alert, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { ArrowDownCircle, ArrowUpCircle, Link2, Scale } from "lucide-react-native";
 
 import {
@@ -18,7 +18,10 @@ import {
 } from "../components/UI";
 import { ListSkeleton, Skeleton } from "../components/Skeleton";
 import { DateField, formatDateBR } from "../components/DateField";
+import { ListPaginationFooter } from "../components/ListPaginationFooter";
+import { useIncrementalList } from "../components/useIncrementalList";
 import { filterEntries, summarizeEntries, type EntryType } from "../lib/financeFilter";
+import { confirmAction } from "../lib/confirm";
 
 import { FinanceEntry, useApp } from "../store/AppStore";
 import { errorMessage, notifyError, notifySuccess } from "../lib/toast";
@@ -63,6 +66,10 @@ export function FinanceScreen() {
     [entries, startDate, endDate, typeFilter],
   );
   const filteredSummary = useMemo(() => summarizeEntries(filteredEntries), [filteredEntries]);
+  const entryList = useIncrementalList(
+    filteredEntries,
+    `${startDate?.toISOString() ?? ""}|${endDate?.toISOString() ?? ""}|${typeFilter.join(",")}`,
+  );
 
   const changeStartDate = (date: Date | null) => {
     setStartDate(date);
@@ -142,28 +149,22 @@ export function FinanceScreen() {
     }
   };
 
-  const confirmDelete = (entry: FinanceEntry) =>
-    Alert.alert(
-      "Excluir movimentação",
-      `Deseja excluir "${entry.description}" (${money(entry.amount)})?`,
-      [
-        { text: "Cancelar", style: "cancel" },
-        {
-          text: "Excluir",
-          style: "destructive",
-          onPress: () =>
-            void deleteEntry(entry.id)
-              .then(() => notifySuccess("Movimentação excluída."))
-              .catch((error) =>
-                notifyError(
-                  error instanceof Error
-                    ? error.message
-                    : "Não foi possível excluir a movimentação.",
-                ),
-              ),
-        },
-      ],
-    );
+  const confirmDelete = async (entry: FinanceEntry) => {
+    const confirmed = await confirmAction({
+      title: "Excluir movimentação",
+      message: `Deseja excluir "${entry.description}" (${money(entry.amount)})?`,
+      confirmLabel: "Excluir",
+      destructive: true,
+    });
+    if (!confirmed) return;
+    void deleteEntry(entry.id)
+      .then(() => notifySuccess("Movimentação excluída."))
+      .catch((error) =>
+        notifyError(
+          error instanceof Error ? error.message : "Não foi possível excluir a movimentação.",
+        ),
+      );
+  };
 
   let periodLabel = "";
   if (hasDateFilter) {
@@ -193,54 +194,66 @@ export function FinanceScreen() {
         />
       );
     }
-    return filteredEntries.map((entry) => {
-      const isIncome = entry.type === "income";
-      const isLinkedSale = Boolean(entry.saleId);
-      return (
-        <Card key={entry.id} className="mb-3">
-          <View className="flex-row items-start justify-between gap-3">
-            <View className="flex-1">
-              <Text className="text-base font-semibold" style={{ color: colors.text }}>
-                {entry.description}
-              </Text>
-              <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
-                {formatDateBR(new Date(entry.date))} · {isIncome ? "Entrada" : "Saída"}
-              </Text>
-              {isLinkedSale && (
-                <View className="mt-1 flex-row items-center gap-1">
-                  <Link2 color={colors.muted} size={14} />
-                  <Text className="text-sm" style={{ color: colors.muted }}>
-                    Vinculada a uma venda
+    return (
+      <>
+        {entryList.visibleItems.map((entry) => {
+          const isIncome = entry.type === "income";
+          const isLinkedSale = Boolean(entry.saleId);
+          return (
+            <Card key={entry.id} className="mb-3">
+              <View className="flex-row items-start justify-between gap-3">
+                <View className="flex-1">
+                  <Text className="text-base font-semibold" style={{ color: colors.text }}>
+                    {entry.description}
                   </Text>
+                  <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
+                    {formatDateBR(new Date(entry.date))} · {isIncome ? "Entrada" : "Saída"}
+                  </Text>
+                  {isLinkedSale && (
+                    <View className="mt-1 flex-row items-center gap-1">
+                      <Link2 color={colors.muted} size={14} />
+                      <Text className="text-sm" style={{ color: colors.muted }}>
+                        Vinculada a uma venda
+                      </Text>
+                    </View>
+                  )}
+                </View>
+                <Text
+                  className="text-base font-bold"
+                  style={{ color: isIncome ? colors.success : colors.danger }}
+                >
+                  {isIncome ? "+" : "-"}
+                  {money(entry.amount)}
+                </Text>
+              </View>
+              {!isLinkedSale && (
+                <View className="mt-1 flex-row gap-2">
+                  <ActionLink
+                    label="Editar"
+                    accessibilityLabel={`Editar movimentação ${entry.description}`}
+                    onPress={() => edit(entry)}
+                  />
+                  <ActionLink
+                    label="Excluir"
+                    accessibilityLabel={`Excluir movimentação ${entry.description}`}
+                    tone="danger"
+                    onPress={() => confirmDelete(entry)}
+                  />
                 </View>
               )}
-            </View>
-            <Text
-              className="text-base font-bold"
-              style={{ color: isIncome ? colors.success : colors.danger }}
-            >
-              {isIncome ? "+" : "-"}
-              {money(entry.amount)}
-            </Text>
-          </View>
-          {!isLinkedSale && (
-            <View className="mt-1 flex-row gap-2">
-              <ActionLink
-                label="Editar"
-                accessibilityLabel={`Editar movimentação ${entry.description}`}
-                onPress={() => edit(entry)}
-              />
-              <ActionLink
-                label="Excluir"
-                accessibilityLabel={`Excluir movimentação ${entry.description}`}
-                tone="danger"
-                onPress={() => confirmDelete(entry)}
-              />
-            </View>
-          )}
-        </Card>
-      );
-    });
+            </Card>
+          );
+        })}
+        <ListPaginationFooter
+          visibleCount={entryList.visibleCount}
+          totalCount={entryList.totalCount}
+          hasMore={entryList.hasMore}
+          isDark={isDark}
+          onLoadMore={entryList.loadMore}
+          itemLabel="movimentações"
+        />
+      </>
+    );
   };
 
   if (!isStoreDataReady) {
@@ -257,7 +270,7 @@ export function FinanceScreen() {
   }
 
   return (
-    <Screen scroll scrollToTopSignal={scrollToTopSignal}>
+    <Screen scroll scrollToTopSignal={scrollToTopSignal} onNearEnd={entryList.loadMore}>
       <Title subtitle="Entradas, saídas e saldo do mês">Financeiro</Title>
 
       <Card tone="primary" className="mb-4">
@@ -430,7 +443,7 @@ export function FinanceScreen() {
           <Text className="mb-4 mt-1 text-sm" style={{ color: colors.muted }}>
             {periodLabel}
             {filteredEntries.length}{" "}
-            {filteredEntries.length === 1 ? "movimentação exibida" : "movimentações exibidas"}
+            {filteredEntries.length === 1 ? "movimentação" : "movimentações"}
             {hasFilter ? " com os filtros atuais" : " (sem filtros)"}
           </Text>
           <View className="flex-row gap-3">

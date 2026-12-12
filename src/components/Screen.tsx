@@ -27,6 +27,7 @@ export function Screen({
   scroll = false,
   refreshable = true,
   scrollToTopSignal = 0,
+  onNearEnd,
 }: Readonly<{
   children: React.ReactNode;
   scroll?: boolean;
@@ -34,6 +35,8 @@ export function Screen({
   refreshable?: boolean;
   /** Incrementar este valor rola a tela para o topo (ex.: abrir formulário). */
   scrollToTopSignal?: number;
+  /** Chamado ao rolar perto do fim (paginação incremental das listas). */
+  onNearEnd?: () => void;
 }>) {
   const { isDark, isRefreshing, refreshCurrentStore } = useApp();
   const internalScrollRef = useRef<ScrollHandle>(null);
@@ -55,9 +58,24 @@ export function Screen({
       ref={internalScrollRef as never}
       className="flex-1 px-5"
       style={{ backgroundColor: colors.background }}
-      contentContainerStyle={{ paddingTop: 4, paddingBottom: 48 }}
+      // Folga inferior generosa: o último formulário/botão nunca fica
+      // escondido atrás da tab bar nem colado no fim da rolagem.
+      contentContainerStyle={{ paddingTop: 4, paddingBottom: 72 }}
+      scrollEventThrottle={200}
+      onScroll={
+        onNearEnd
+          ? (event) => {
+              const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+              if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 480) {
+                onNearEnd();
+              }
+            }
+          : undefined
+      }
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
+      // iOS: rola o campo focado para a área visível acima do teclado.
+      automaticallyAdjustKeyboardInsets
       nestedScrollEnabled
       refreshControl={
         refreshable ? (

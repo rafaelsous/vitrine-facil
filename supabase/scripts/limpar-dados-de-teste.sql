@@ -2,9 +2,17 @@
 --
 -- O QUE APAGA: produtos, variações, fotos (registros), vendas, itens de
 -- venda e movimentações financeiras de TODAS as lojas.
--- O QUE MANTÉM: usuários (auth + profiles), lojas, vínculos de membros
--- e a logo da loja. A cliente entra com o login atual e encontra a loja
--- vazia, pronta para cadastrar os produtos reais.
+-- O QUE MANTÉM (Partes 1 a 3): usuários (auth + profiles), lojas e
+-- vínculos de membros. A cliente entra com o login atual e encontra a
+-- loja vazia, pronta para cadastrar os produtos reais.
+-- A Parte 4 remove ainda o usuário de teste e as lojas dele, e a
+-- Parte 5 limpa o logo_path das lojas restantes (use-a quando os
+-- arquivos de logo tiverem sido apagados no Storage).
+-- A Parte 6 é a LIMPEZA TOTAL: apaga TUDO, inclusive lojas, perfis e
+-- os logins em auth.users (é lá que o e-mail continua existindo mesmo
+-- com as tabelas do app vazias, bloqueando um novo cadastro com o
+-- mesmo e-mail). Depois dela, o banco fica como recém-instalado e o
+-- primeiro cadastro cria usuário e loja do zero.
 --
 -- Arquivos do Storage NÃO são apagados por este SQL (apagar a linha em
 -- storage.objects não remove o arquivo físico). Rode também:
@@ -26,8 +34,11 @@ union all select 'product_photos', count(*) from public.product_photos
 union all select 'sales', count(*) from public.sales
 union all select 'sale_items', count(*) from public.sale_items
 union all select 'finance_entries', count(*) from public.finance_entries
+union all select 'sale_payments', count(*) from public.sale_payments
+union all select 'customers', count(*) from public.customers
 union all select 'stores (mantidas)', count(*) from public.stores
-union all select 'profiles (mantidos)', count(*) from public.profiles;
+union all select 'profiles (mantidos)', count(*) from public.profiles
+union all select 'auth.users (logins mantidos)', count(*) from auth.users;
 
 -- ============================================================
 -- PARTE 2 — Limpeza (só executa com a confirmação trocada)
@@ -42,14 +53,16 @@ begin
   end if;
 
   -- Ordem respeitando as chaves estrangeiras.
-  delete from public.sale_items;
   delete from public.finance_entries;
+  delete from public.sale_payments;
+  delete from public.sale_items;
   delete from public.sales;
   delete from public.product_photos;
   delete from public.product_variants;
   delete from public.products;
+  delete from public.customers;
 
-  raise notice 'Dados de teste apagados. Usuários, lojas e logos mantidos.';
+  raise notice 'Dados de teste apagados. Usuários e lojas mantidos.';
 end $$;
 
 -- ============================================================
@@ -78,7 +91,7 @@ union all select 'profiles (mantidos)', count(*) from public.profiles;
 select p.email, s.name as loja
 from public.profiles p
 left join public.stores s on s.owner_id = p.id
-where p.email = 'teste@exemplo.com'; -- <<< e-mail do usuário de teste
+where lower(p.email) = lower('teste@exemplo.com'); -- <<< e-mail do usuário de teste
 
 do $$
 declare
@@ -91,7 +104,12 @@ begin
     return;
   end if;
 
-  select id into usuario_id from public.profiles where email = email_teste;
+  if email_teste = 'teste@exemplo.com' then
+    raise notice 'Remoção NÃO executada: troque o e-mail de exemplo pelo e-mail real do usuário de teste.';
+    return;
+  end if;
+
+  select id into usuario_id from public.profiles where lower(email) = lower(email_teste);
   if usuario_id is null then
     raise notice 'Nenhum usuário com o e-mail %. Nada foi apagado.', email_teste;
     return;
@@ -124,3 +142,69 @@ end $$;
 -- Conferência: o usuário de teste some; os demais permanecem.
 select email from public.profiles order by email;
 select name as lojas_restantes from public.stores order by name;
+
+-- ============================================================
+-- PARTE 5 — Limpar logo_path das lojas restantes (opcional)
+-- ============================================================
+-- Rode (confirmando com 'APAGAR') apenas se os arquivos de logo foram
+-- apagados no Storage (limpar-storage.mjs sem --manter-logos). Sem
+-- isso, as lojas restantes apontariam para arquivos inexistentes.
+-- Se você preservou as logos com --manter-logos, NÃO confirme esta
+-- parte.
+do $$
+declare
+  confirmacao text := 'NAO'; -- <<< troque para 'APAGAR' para executar
+begin
+  if confirmacao <> 'APAGAR' then
+    raise notice 'Limpeza de logo_path NÃO executada: troque confirmacao para APAGAR.';
+    return;
+  end if;
+
+  update public.stores set logo_path = null where logo_path is not null;
+  raise notice 'logo_path limpo nas lojas restantes.';
+end $$;
+
+-- ============================================================
+-- PARTE 6 — LIMPEZA TOTAL (apaga tudo, inclusive logins)
+-- ============================================================
+-- Use quando quiser recomeçar do zero: some com produtos, clientes,
+-- vendas, pagamentos, financeiro, lojas, vínculos, perfis E os
+-- usuários de login (auth.users). Sem apagar auth.users, um e-mail já
+-- usado continua bloqueado para novo cadastro mesmo com as tabelas
+-- do app vazias.
+-- Pré-visualização: os e-mails de login que serão apagados.
+select email as logins_que_serao_apagados from auth.users order by email;
+
+do $$
+declare
+  confirmacao text := 'NAO'; -- <<< troque para 'APAGAR-TUDO' para executar
+begin
+  if confirmacao <> 'APAGAR-TUDO' then
+    raise notice 'Limpeza total NÃO executada: troque confirmacao para APAGAR-TUDO.';
+    return;
+  end if;
+
+  -- Ordem respeitando as chaves estrangeiras.
+  delete from public.finance_entries;
+  delete from public.sale_payments;
+  delete from public.sale_items;
+  delete from public.sales;
+  delete from public.product_photos;
+  delete from public.product_variants;
+  delete from public.products;
+  delete from public.customers;
+  delete from public.store_members;
+  delete from public.stores;
+  delete from auth.users; -- profiles cai em cascata
+
+  raise notice 'Limpeza total concluída: banco vazio, nenhum login restante.';
+end $$;
+
+-- Conferência final: tudo deve estar zerado.
+select 'auth.users' as tabela, count(*) as registros from auth.users
+union all select 'profiles', count(*) from public.profiles
+union all select 'stores', count(*) from public.stores
+union all select 'products', count(*) from public.products
+union all select 'customers', count(*) from public.customers
+union all select 'sales', count(*) from public.sales
+union all select 'finance_entries', count(*) from public.finance_entries;

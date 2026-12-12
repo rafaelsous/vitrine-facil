@@ -7,6 +7,7 @@ export function Button({
   label,
   onPress,
   secondary = false,
+  destructive = false,
   disabled = false,
   loading = false,
   accessibilityLabel,
@@ -14,6 +15,7 @@ export function Button({
   label: string;
   onPress: () => void;
   secondary?: boolean;
+  destructive?: boolean;
   disabled?: boolean;
   loading?: boolean;
   accessibilityLabel?: string;
@@ -29,6 +31,11 @@ export function Button({
   let backgroundColor: string = colors.primary;
   let borderColor: string = colors.primary;
   let textColor: string = colors.onPrimary;
+  if (destructive) {
+    backgroundColor = colors.danger;
+    borderColor = colors.danger;
+    textColor = "#FFFFFF";
+  }
   if (secondary) {
     backgroundColor = colors.surface;
     borderColor = colors.primaryText;

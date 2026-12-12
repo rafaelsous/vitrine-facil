@@ -6,6 +6,7 @@ import {
   ShoppingBag,
   TriangleAlert,
   WalletCards,
+  HandCoins,
   Store as StoreIcon,
 } from "lucide-react-native";
 import { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
@@ -15,6 +16,7 @@ import { Button, Card, Screen, money } from "../components/UI";
 import { HomeSkeleton } from "../components/ScreenSkeletons";
 
 import { useApp } from "../store/AppStore";
+import { summarizeReceivables } from "../lib/receivables";
 import { getThemeColors } from "../theme";
 
 type Props = BottomTabScreenProps<RootTabParamList, "Início">;
@@ -53,6 +55,16 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
       salesCount: sales.filter((sale) => inCurrentMonth(sale.date)).length,
     };
   }, [entries, sales]);
+
+  const receivables = useMemo(() => summarizeReceivables(sales), [sales]);
+  const overdueLabel =
+    receivables.overdueCount > 0
+      ? `, ${receivables.overdueCount} vencidas somando ${money(receivables.overdueTotal)}`
+      : "";
+  const receivablesLabel = `Total a receber no fiado: ${money(receivables.total)}, ${receivables.openCount} vendas em aberto${overdueLabel}. Toque para ver as vendas.`;
+  let openLabel = "Nenhum fiado em aberto";
+  if (receivables.openCount === 1) openLabel = "1 venda fiado em aberto";
+  else if (receivables.openCount > 1) openLabel = `${receivables.openCount} vendas fiado em aberto`;
 
   const stock = products.reduce((total, product) => total + product.stock, 0);
   const low = products.filter((product) => product.stock <= product.lowStockAt).length;
@@ -130,6 +142,42 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
             {monthSummary.salesCount === 1 ? "venda registrada" : "vendas registradas"} neste mês
           </Text>
         </Card>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={receivablesLabel}
+          android_ripple={{ color: colors.selectedSurface }}
+          onPress={() => navigation.navigate("Vendas")}
+          style={{ borderRadius: 16 }}
+        >
+          <Card className="mb-5">
+            <View className="flex-row items-center justify-between gap-3">
+              <View className="flex-row items-center gap-2">
+                <HandCoins color={colors.primaryText} size={22} />
+                <Text className="text-base font-semibold" style={{ color: colors.text }}>
+                  Total a receber
+                </Text>
+              </View>
+              <ChevronRight color={colors.muted} size={22} />
+            </View>
+            <Text className="mt-2 text-3xl font-bold" style={{ color: colors.primaryText }}>
+              {money(receivables.total)}
+            </Text>
+            <Text className="mt-1 text-base" style={{ color: colors.muted }}>
+              {openLabel}
+            </Text>
+            {receivables.overdueCount > 0 ? (
+              <View className="mt-2 flex-row items-center gap-2">
+                <TriangleAlert color={colors.danger} size={18} />
+                <Text className="text-base font-semibold" style={{ color: colors.danger }}>
+                  {receivables.overdueCount}{" "}
+                  {receivables.overdueCount === 1 ? "vencida" : "vencidas"} ·{" "}
+                  {money(receivables.overdueTotal)}
+                </Text>
+              </View>
+            ) : null}
+          </Card>
+        </Pressable>
 
         <View className="mb-5 flex-row gap-3">
           <Card className="flex-1">

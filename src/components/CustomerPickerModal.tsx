@@ -1,0 +1,288 @@
+import { useMemo, useState } from "react";
+import {
+  FlatList,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Check, Search, UserPlus, X } from "lucide-react-native";
+
+import { formatPhoneInput } from "../lib/customers";
+import { normalizeSearch } from "../lib/format";
+import { errorMessage, notifyError, notifySuccess, notifyWarning } from "../lib/toast";
+import type { Customer } from "../store/AppStore";
+import { getThemeColors } from "../theme";
+import { Button } from "./Button";
+import { Field } from "./Field";
+import { ListPaginationFooter } from "./ListPaginationFooter";
+import { useIncrementalList } from "./useIncrementalList";
+
+type Props = {
+  visible: boolean;
+  customers: Customer[];
+  selectedCustomerId?: string;
+  isDark: boolean;
+  onClose: () => void;
+  onPick: (customer: Customer) => void;
+  onQuickAdd: (customer: Omit<Customer, "id">) => Promise<Customer>;
+};
+
+/**
+ * Seleção de cliente da venda: lista rolável (paginada) dos clientes
+ * cadastrados, com busca, e o botão "Cadastrar novo cliente" fixo na
+ * parte inferior. O formulário de cadastro só abre ao tocar nesse
+ * botão; ao salvar, o novo cliente já fica selecionado.
+ */
+export function CustomerPickerModal({
+  visible,
+  customers,
+  selectedCustomerId,
+  isDark,
+  onClose,
+  onPick,
+  onQuickAdd,
+}: Readonly<Props>) {
+  const colors = getThemeColors(isDark);
+  const insets = useSafeAreaInsets();
+  const [query, setQuery] = useState("");
+  const [formOpen, setFormOpen] = useState(false);
+  const [quickName, setQuickName] = useState("");
+  const [quickPhone, setQuickPhone] = useState("");
+
+  // Cada abertura começa na lista, sem resíduo da anterior (ajuste de
+  // estado durante a renderização, padrão recomendado pelo React).
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
+    if (visible) {
+      setQuery("");
+      setFormOpen(false);
+      setQuickName("");
+      setQuickPhone("");
+    }
+  }
+
+  const filteredCustomers = useMemo(() => {
+    const normalizedQuery = normalizeSearch(query);
+    const digitsQuery = query.replace(/\D/g, "");
+    return customers.filter((customer) => {
+      if (!normalizedQuery) return true;
+      if (normalizeSearch(customer.name).includes(normalizedQuery)) return true;
+      return Boolean(
+        digitsQuery && (customer.phone ?? "").replace(/\D/g, "").includes(digitsQuery),
+      );
+    });
+  }, [customers, query]);
+
+  const { visibleItems, visibleCount, totalCount, hasMore, loadMore } = useIncrementalList(
+    filteredCustomers,
+    query,
+  );
+
+  const pick = (customer: Customer) => {
+    onPick(customer);
+  };
+
+  const saveQuickCustomer = async () => {
+    if (!quickName.trim()) {
+      notifyWarning("Informe o nome do cliente para cadastrar.");
+      return;
+    }
+    try {
+      const customer = await onQuickAdd({
+        name: quickName.trim(),
+        phone: quickPhone.trim() || null,
+        notes: null,
+      });
+      pick(customer);
+      notifySuccess("Cliente cadastrado e selecionado.");
+    } catch (error) {
+      notifyError(errorMessage(error, "Não foi possível cadastrar o cliente."));
+    }
+  };
+
+  return (
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <KeyboardAvoidingView
+        className="flex-1"
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        style={{ backgroundColor: colors.background }}
+      >
+        <View className="flex-1 px-5" style={{ paddingTop: Math.max(insets.top, 16) + 8 }}>
+          <View className="mb-4 flex-row items-center justify-between">
+            <Text
+              accessibilityRole="header"
+              className="flex-1 text-2xl font-bold"
+              style={{ color: colors.text }}
+            >
+              {formOpen ? "Novo cliente" : "Cliente da venda"}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Fechar seleção de cliente"
+              onPress={onClose}
+              className="min-h-[48px] min-w-[48px] items-center justify-center rounded-full border"
+              style={{ borderColor: colors.inputBorder, backgroundColor: colors.surface }}
+            >
+              <X color={colors.text} size={22} />
+            </Pressable>
+          </View>
+
+          {formOpen ? (
+            <>
+              <ScrollView
+                className="flex-1"
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                contentContainerStyle={{ paddingBottom: 24 }}
+              >
+                <Text className="mb-4 text-base" style={{ color: colors.muted }}>
+                  Ao salvar, o cliente já fica selecionado nesta venda.
+                </Text>
+                <Field
+                  label="Nome do cliente"
+                  value={quickName}
+                  onChangeText={setQuickName}
+                  placeholder="Ex.: Maria Silva"
+                  required
+                  autoCapitalize="words"
+                  autoComplete="name"
+                />
+                <Field
+                  label="Telefone / WhatsApp"
+                  value={quickPhone}
+                  onChangeText={(value) => setQuickPhone(formatPhoneInput(value))}
+                  keyboardType="numeric"
+                  placeholder="Ex.: (11) 98765-4321"
+                  helperText="Opcional"
+                />
+              </ScrollView>
+              <View
+                className="-mx-5 border-t px-5 pt-3"
+                style={{
+                  borderColor: colors.border,
+                  backgroundColor: colors.surface,
+                  paddingBottom: Math.max(insets.bottom, 12),
+                }}
+              >
+                <Button label="Cadastrar e selecionar" onPress={() => void saveQuickCustomer()} />
+                <View className="mt-3">
+                  <Button
+                    label="Voltar para a lista"
+                    secondary
+                    onPress={() => setFormOpen(false)}
+                  />
+                </View>
+              </View>
+            </>
+          ) : (
+            <>
+              <View
+                className="mb-3 min-h-[56px] flex-row items-center rounded-2xl border px-4"
+                style={{ backgroundColor: colors.surface, borderColor: colors.inputBorder }}
+              >
+                <Search color={colors.muted} size={20} />
+                <TextInput
+                  value={query}
+                  onChangeText={setQuery}
+                  placeholder="Buscar por nome ou telefone..."
+                  placeholderTextColor={colors.placeholder}
+                  accessibilityLabel="Buscar clientes"
+                  returnKeyType="search"
+                  className="min-h-[56px] flex-1 px-3 py-3 text-base"
+                  style={{ color: colors.text }}
+                />
+              </View>
+              <FlatList
+                className="flex-1"
+                data={visibleItems}
+                keyExtractor={(customer) => customer.id}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                nestedScrollEnabled
+                onEndReached={loadMore}
+                onEndReachedThreshold={0.4}
+                contentContainerStyle={{ paddingBottom: 16 }}
+                ListEmptyComponent={
+                  <Text className="py-6 text-center text-base" style={{ color: colors.muted }}>
+                    {customers.length === 0
+                      ? "Nenhum cliente cadastrado ainda. Toque em “Cadastrar novo cliente” abaixo."
+                      : "Nenhum cliente encontrado com essa busca. Confira o nome ou cadastre um novo abaixo."}
+                  </Text>
+                }
+                ListFooterComponent={
+                  <ListPaginationFooter
+                    visibleCount={visibleCount}
+                    totalCount={totalCount}
+                    hasMore={hasMore}
+                    isDark={isDark}
+                    onLoadMore={loadMore}
+                    itemLabel="clientes"
+                  />
+                }
+                renderItem={({ item: customer }) => (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Selecionar cliente ${customer.name}`}
+                    accessibilityState={{ selected: customer.id === selectedCustomerId }}
+                    onPress={() => pick(customer)}
+                    android_ripple={{ color: colors.selectedSurface }}
+                    className="mb-2 min-h-[56px] flex-row items-center justify-between rounded-2xl border-2 px-4 py-3"
+                    style={{
+                      backgroundColor:
+                        customer.id === selectedCustomerId
+                          ? colors.selectedSurface
+                          : colors.surface,
+                      borderColor:
+                        customer.id === selectedCustomerId ? colors.primaryText : colors.border,
+                    }}
+                  >
+                    <View className="flex-1">
+                      <Text className="text-base font-semibold" style={{ color: colors.text }}>
+                        {customer.name}
+                      </Text>
+                      {customer.phone ? (
+                        <Text className="mt-0.5 text-sm" style={{ color: colors.muted }}>
+                          {formatPhoneInput(customer.phone)}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {customer.id === selectedCustomerId ? (
+                      <Check color={colors.primaryText} size={20} />
+                    ) : null}
+                  </Pressable>
+                )}
+              />
+              <View
+                className="-mx-5 border-t px-5 pt-3"
+                style={{
+                  borderColor: colors.border,
+                  backgroundColor: colors.surface,
+                  paddingBottom: Math.max(insets.bottom, 12),
+                }}
+              >
+                <Button
+                  label="Cadastrar novo cliente"
+                  accessibilityLabel="Cadastrar novo cliente"
+                  onPress={() => setFormOpen(true)}
+                />
+                <View className="mt-2 flex-row items-center justify-center gap-1">
+                  <UserPlus color={colors.muted} size={14} />
+                  <Text className="text-sm" style={{ color: colors.muted }}>
+                    Cadastro rápido, sem sair da venda
+                  </Text>
+                </View>
+              </View>
+            </>
+          )}
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}

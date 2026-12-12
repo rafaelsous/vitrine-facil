@@ -4,16 +4,18 @@ import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { DarkTheme, DefaultTheme, NavigationContainer } from "@react-navigation/native";
 import { StatusBar } from "expo-status-bar";
 import type { ReactNode } from "react";
-import { Home, Package, ShoppingBag, UserRound, WalletCards } from "lucide-react-native";
+import { Home, Package, ShoppingBag, UserRound, Users, WalletCards } from "lucide-react-native";
 import { ActivityIndicator, Text, View } from "react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AccountScreen } from "./src/screens/AccountScreen";
+import { CustomersScreen } from "./src/screens/CustomersScreen";
 import { AuthScreen } from "./src/screens/AuthScreen";
 import { FinanceScreen } from "./src/screens/FinanceScreen";
 import { HomeScreen } from "./src/screens/HomeScreen";
 import { ProductsScreen } from "./src/screens/ProductsScreen";
 import { SalesScreen } from "./src/screens/SalesScreen";
+import { ConfirmDialogViewport } from "./src/components/ConfirmDialog";
 import { ToastViewport } from "./src/components/Toast";
 import { AppProvider, useApp } from "./src/store/AppStore";
 import { getThemeColors } from "./src/theme";
@@ -22,6 +24,7 @@ export type RootTabParamList = {
   Início: undefined;
   Produtos: undefined;
   Vendas: undefined;
+  Clientes: undefined;
   Financeiro: undefined;
   Conta: undefined;
 };
@@ -58,7 +61,10 @@ function Navigation() {
             paddingBottom: Math.max(insets.bottom, 8),
             paddingTop: 8,
           },
-          tabBarLabelStyle: { fontSize: 13, fontWeight: "600" },
+          // 6 abas: fonte menor e sem respiro lateral para o rótulo
+          // mais longo ("Financeiro") caber inteiro sem cortar.
+          tabBarLabelStyle: { fontSize: 11, fontWeight: "600" },
+          tabBarItemStyle: { paddingHorizontal: 0 },
           tabBarBadgeStyle: {
             backgroundColor: colors.warning,
             color: isDark ? "#0F172A" : "#FFFFFF",
@@ -95,6 +101,14 @@ function Navigation() {
             tabBarIcon: ({ color, size }) => (
               <ShoppingBag color={color} size={size} strokeWidth={2.2} />
             ),
+          }}
+        />
+        <Tabs.Screen
+          name="Clientes"
+          component={CustomersScreen}
+          options={{
+            tabBarAccessibilityLabel: "Clientes",
+            tabBarIcon: ({ color, size }) => <Users color={color} size={size} strokeWidth={2.2} />,
           }}
         />
         <Tabs.Screen
@@ -163,6 +177,7 @@ function AppContent() {
       <StatusBar style={isDark ? "light" : "dark"} />
       {content}
       <ToastViewport isDark={isDark} />
+      <ConfirmDialogViewport isDark={isDark} />
     </>
   );
 }

@@ -7,7 +7,7 @@ import { StoreLogoPicker } from "../components/StoreLogoPicker";
 import { isSupabaseConfigured } from "../lib/supabase";
 
 import { useApp } from "../store/AppStore";
-import { notifyError, notifySuccess } from "../lib/toast";
+import { notifyError, notifyInfo, notifySuccess } from "../lib/toast";
 import { isValidEmail } from "../lib/email";
 import { getThemeColors } from "../theme";
 
@@ -42,6 +42,7 @@ export function AuthScreen() {
         mode === "register"
           ? await registerUser(name, email, password, storeName, logoUri)
           : await login(email, password);
+      if (result.ok && result.message) notifyInfo(result.message);
       if (!result.ok)
         notifyError(
           result.message ??

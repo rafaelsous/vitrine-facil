@@ -13,8 +13,9 @@ validada com uma loja real como caso-piloto.
 - **Conta e lojas**: cadastro e login com e-mail e senha, recuperação de
   senha, múltiplas lojas vinculadas ao mesmo usuário, logo da loja
   (opcional, com recorte quadrado) e tema claro/escuro.
-- **Início**: saldo do mês (entradas − saídas), itens em estoque, produtos
-  com estoque baixo e acesso rápido às principais ações.
+- **Início**: saldo do mês (entradas − saídas), **card "Total a receber"**
+  (soma dos fiados em aberto, com destaque dos vencidos; toque abre as
+  Vendas), itens em estoque, produtos com estoque baixo e acesso rápido.
 - **Produtos**: cadastro, edição e exclusão, com categoria, cor, preço de
   venda e custo (com formatação monetária enquanto digita) e **vários
   tamanhos no mesmo produto** — um popup mostra as variações da categoria
@@ -33,13 +34,35 @@ validada com uma loja real como caso-piloto.
   editar e excluir; busca sem diferenciar acentos, filtro por
   **Todos / Estoque baixo / Esgotados** (com contagem) e alertas de
   estoque baixo/esgotado.
-- **Vendas**: busca e filtro por categoria, seleção de produto e do
-  tamanho vendido (quando o produto tem variações), quantidade
-  com botões −/+, forma de pagamento (Pix, Dinheiro, Cartão ou Fiado),
-  total sempre visível e histórico; tocar numa venda abre a **tela de
-  detalhes da venda** (produto, tamanho, quantidade, preço unitário,
-  pagamento, data/hora e total), onde ficam editar e excluir. Registrar uma
-  venda baixa o estoque e lança a receita no financeiro automaticamente.
+- **Clientes**: cadastro com nome, telefone/WhatsApp (com máscara) e
+  observações; busca por nome/telefone; cada cliente mostra o resumo do
+  histórico (nº de compras, total comprado, categoria que mais compra) e
+  quanto tem a receber no fiado. Tocar num cliente abre a **tela de
+  detalhes** (mesmo formato de produto e venda), com telefone,
+  observações, histórico resumido, últimas compras e as ações de
+  editar/excluir no rodapé.
+- **Vendas**: abre só com a **listagem de vendas** (busca por produto,
+  cliente ou pagamento, selo do fiado A receber / Parcial / Vencido /
+  Pago e paginação ao rolar). O botão fixo **Registrar nova venda**, na
+  parte inferior, abre a tela própria de registro
+  (`src/components/SaleFormModal.tsx`) com busca e filtro por categoria,
+  seleção de produto e do tamanho vendido (quando o produto tem
+  variações), quantidade com botões −/+, **cliente obrigatório em toda
+  venda** (com busca e cadastro rápido sem sair da venda, para manter o
+  histórico de compras), forma de pagamento (Pix, Dinheiro, Cartão ou
+  Fiado) e total sempre visível no rodapé. Ao confirmar, volta para a
+  listagem já mostrando a nova venda no topo; editar uma venda abre a
+  mesma tela preenchida. No **fiado**, a venda pede a **data de vencimento**
+  (padrão +30 dias) e **não lança receita na hora**: nos detalhes da
+  venda dá para **registrar pagamento parcial ou total**, e cada
+  pagamento lança a receita no Financeiro e baixa o saldo. Nas demais
+  formas, a receita entra na hora. Tocar numa venda abre a **tela de
+  detalhes da venda** (produto, cliente, tamanho, quantidade, preço
+  unitário, pagamento, data/hora, total e, no fiado, vencimento, já pago,
+  saldo e pagamentos), onde ficam editar, excluir e registrar pagamento.
+  Venda com pagamentos registrados não pode ser editada. Registrar uma
+  venda baixa o estoque automaticamente. Vendas antigas sem cliente
+  aparecem como "Sem cliente"; ao editá-las, é preciso selecionar um.
 - **Financeiro**: saldo, entradas e saídas do mês, filtros cumulativos
   por período (data inicial e final em dd/MM/yyyy, com calendário nativo
   do `@react-native-community/datetimepicker`, só data sem hora) e por
@@ -51,11 +74,19 @@ validada com uma loja real como caso-piloto.
   vendas só são alteradas editando a própria venda, para não dessincronizar.
 - **Experiência**: skeleton loaders, indicador bloqueante durante
   processamentos, pull-to-refresh, mensagens de erro em linguagem simples,
-  validação com erro no próprio campo, notificações toast próprias
+  validação com erro no próprio campo, notificações toast próprias e
+  popup de confirmação próprio (`src/components/ConfirmDialog.tsx`, no
+  lugar do alerta nativo do Android, seguindo o tema claro/escuro),
   (`src/components/Toast.tsx`, seguindo o tema claro/escuro, com ícone e
   cor por tipo: sucesso, informação, atenção e erro) e valores no
   formato brasileiro
   (ex.: `1.234,56`).
+
+- **Listas longas paginadas**: Produtos, seleção de produto e histórico
+  em Vendas, movimentações do Financeiro, Clientes e o seletor de cliente
+  mostram inicialmente 20 registros e carregam mais 20 ao rolar até
+  perto do fim (com contador "Mostrando X de Y" e botão "Carregar mais");
+  mudar busca ou filtro volta para a primeira página.
 
 ## Acessibilidade e design
 
@@ -93,7 +124,7 @@ src/
   store/AppStore.tsx     Estado global e operações com o Supabase
   theme.ts               Tokens de cor dos temas claro/escuro
 supabase/
-  migrations/            Schema, policies e funções do banco (0001 a 0007)
+  migrations/            Schema, policies e funções do banco (0001 a 0008)
   seed.sql               Dados de demonstração (somente desenvolvimento)
 ```
 
@@ -109,18 +140,24 @@ e o aplicativo Expo Go no celular (ou um emulador Android).
 
 No SQL Editor do seu projeto Supabase, execute as migrations **nesta ordem**:
 
-| Ordem | Arquivo                              | O que faz                                                                         |
-| ----- | ------------------------------------ | --------------------------------------------------------------------------------- |
-| 1     | `0001_vitrine_facil.sql`             | Tabelas, perfil automático no cadastro e RLS                                      |
-| 2     | `0002_sale_finance_link.sql`         | Vínculo entre venda e lançamento financeiro                                       |
-| 3     | `0003_store_logos.sql`               | Bucket privado e policies das logos                                               |
-| 4     | `0004_security_and_integrity.sql`    | Isolamento entre lojas, papéis, constraints e funções transacionais de venda/loja |
-| 5     | `0005_product_variants.sql`          | Variações/tamanhos por produto, com estoque próprio e venda por tamanho           |
-| 6     | `0006_product_photos.sql`            | Fotos de produto: tabela `product_photos` e bucket privado `product-photos`       |
-| 7     | `0007_product_photos_policy_fix.sql` | Corrige as policies de insert das fotos (upload recusado por RLS)                 |
+| Ordem | Arquivo                              | O que faz                                                                          |
+| ----- | ------------------------------------ | ---------------------------------------------------------------------------------- |
+| 1     | `0001_vitrine_facil.sql`             | Tabelas, perfil automático no cadastro e RLS                                       |
+| 2     | `0002_sale_finance_link.sql`         | Vínculo entre venda e lançamento financeiro                                        |
+| 3     | `0003_store_logos.sql`               | Bucket privado e policies das logos                                                |
+| 4     | `0004_security_and_integrity.sql`    | Isolamento entre lojas, papéis, constraints e funções transacionais de venda/loja  |
+| 5     | `0005_product_variants.sql`          | Variações/tamanhos por produto, com estoque próprio e venda por tamanho            |
+| 6     | `0006_product_photos.sql`            | Fotos de produto: tabela `product_photos` e bucket privado `product-photos`        |
+| 7     | `0007_product_photos_policy_fix.sql` | Corrige as policies de insert das fotos (upload recusado por RLS)                  |
+| 8     | `0008_customers_and_receivables.sql` | Clientes, cliente obrigatório na venda, fiado com vencimento e pagamentos parciais |
 
 A migration `0006` (fotos) pode ser aplicada a qualquer momento antes de
 usar as fotos; sem ela o app funciona normalmente, apenas sem fotos.
+A migration `0008` (clientes/fiado) deve ser aplicada **junto com a
+versão nova do app, na mesma janela**: `create_sale`/`update_sale` mudam
+de assinatura e passam a exigir cliente, então app antigo e novo não
+funcionam com o banco do outro. Vendas existentes nascem quitadas
+(`amount_paid = total`) e sem cliente (legado).
 As migrations `0004` e `0005` devem ser aplicadas junto com a versão
 atual do app: versões antigas escreviam direto nas tabelas de vendas, o
 que as novas policies não permitem, e o cadastro de produto atual usa a
@@ -280,9 +317,15 @@ evita esse problema.
   `npx expo start -c`.
 - **“O aplicativo ainda não foi conectado ao servidor”**: faltam as
   variáveis `EXPO_PUBLIC_SUPABASE_URL`/`EXPO_PUBLIC_SUPABASE_KEY` no `.env`.
-- **Cadastro pede confirmação de e-mail**: é a configuração de Auth do
-  Supabase; confirme o e-mail recebido (verifique o spam) ou desative a
-  confirmação em Authentication → Providers → Email durante os testes.
+- **Cadastro cria o usuário mas não entra** (usuário aparece em
+  `auth.users`, sem loja): a confirmação de e-mail está ativada no
+  Supabase (Authentication → Sign In / Providers → Email → "Confirm
+  email"). Com ela ativada, o cadastro cria o login e aguarda a
+  confirmação por e-mail — a loja só pode ser criada depois do primeiro
+  login, na aba Conta. Para o uso da loja, o recomendado é **desativar**
+  "Confirm email": o cadastro passa a criar conta e loja de uma vez.
+  Usuário já criado e não confirmado pode ser confirmado manualmente em
+  Authentication → Users, ou excluído para cadastrar de novo.
 - **Teclado sobrepondo campos**: os formulários rolam, arrastar a tela fecha
   o teclado e o botão voltar do Android também; se persistir em um aparelho
   específico, registre modelo e tamanho de fonte do sistema para reproduzir.
@@ -318,7 +361,9 @@ Após mudar algo nativo, rode `npx expo prebuild --platform android
 ## Preparar para uso real (limpar dados de teste)
 
 Quando os testes acabarem e a loja for usar de verdade, limpe os dados
-de teste mantendo usuário, loja e logo:
+de teste. Por padrão a limpeza apaga também os arquivos de logo (o
+bucket `store-logos` em si permanece, para a cliente poder subir a logo
+dela depois):
 
 1. **Backup primeiro** se houver qualquer dúvida (Supabase → Database →
    Backups). A limpeza não tem desfazer.
@@ -327,17 +372,31 @@ de teste mantendo usuário, loja e logo:
    rode `node scripts/limpar-storage.mjs` para pré-visualizar; depois
    `node scripts/limpar-storage.mjs --confirmar` para apagar fotos e
    logos. Use `--manter-logos` apenas se quiser preservar as logos.
+   Se quiser remover também o bucket `store-logos` em si, acrescente
+   `--remover-bucket-logos` — mas aí o app não envia logo de loja até
+   recriar o bucket rodando de novo a migration `0003_store_logos.sql`;
+   para o uso real, esvaziar e manter o bucket é o recomendado.
 3. **Banco**: no SQL Editor, rode a Parte 1 de
    `supabase/scripts/limpar-dados-de-teste.sql` e confira as contagens;
    troque a confirmação para `'APAGAR'` e rode o script inteiro. Ele
-   apaga produtos, variações, fotos (registros), vendas e financeiro,
-   mantendo usuários, lojas, vínculos e logo. A Parte 4 do mesmo
+   apaga produtos, variações, fotos (registros), vendas, pagamentos,
+   clientes e financeiro, mantendo usuários, lojas e vínculos. A Parte 4 do mesmo
    script remove também o **usuário de teste e as lojas dele** (informe
    o e-mail dele no script e confirme com `'APAGAR'`), sem tocar nas
-   lojas dos demais usuários.
-4. Abra o app logado e confira: Home zerada, sem produtos/vendas, loja
-   e logo intactas. Limpe a variável com a chave service_role do
-   terminal ao terminar.
+   lojas dos demais usuários. Se as logos foram apagadas no passo 2,
+   confirme também a Parte 5, que limpa o `logo_path` das lojas
+   restantes para não apontar para arquivo inexistente (pule a Parte 5
+   se usou `--manter-logos`).
+4. **Limpeza total (recomeçar do zero)**: a Parte 6 do mesmo script
+   apaga tudo, inclusive lojas, perfis e os **logins em `auth.users`**,
+   confirmando com `'APAGAR-TUDO'`. É ela que resolve o caso "tabelas
+   vazias, mas o cadastro recusa o e-mail": o e-mail continua existindo
+   como login mesmo sem nenhum dado nas tabelas do app. Depois dela, o
+   primeiro cadastro no app cria usuário e loja do zero. Combine com o
+   passo 2 para também esvaziar o Storage.
+5. Abra o app logado e confira: Home zerada, sem produtos/vendas e sem
+   o usuário/lojas de teste. Limpe a variável com a chave service_role
+   do terminal ao terminar.
 
 ## Limitações conhecidas
 

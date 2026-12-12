@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { Check, Moon, Sun } from "lucide-react-native";
 
 import { ActionLink, Button, Card, EmptyState, Field, Screen, Title } from "../components/UI";
@@ -7,6 +7,7 @@ import { StoreLogoPicker } from "../components/StoreLogoPicker";
 
 import { useApp } from "../store/AppStore";
 import { errorMessage, notifyError, notifySuccess } from "../lib/toast";
+import { confirmAction } from "../lib/confirm";
 import { getThemeColors } from "../theme";
 
 export function AccountScreen() {
@@ -87,18 +88,18 @@ export function AccountScreen() {
     resetForm();
   };
 
-  const confirmLogout = () =>
-    Alert.alert("Sair da conta", "Você precisará entrar novamente com e-mail e senha.", [
-      { text: "Cancelar", style: "cancel" },
-      {
-        text: "Sair",
-        style: "destructive",
-        onPress: () =>
-          void logout().catch((error) =>
-            notifyError(error instanceof Error ? error.message : "Não foi possível sair."),
-          ),
-      },
-    ]);
+  const confirmLogout = async () => {
+    const confirmed = await confirmAction({
+      title: "Sair da conta",
+      message: "Você precisará entrar novamente com e-mail e senha.",
+      confirmLabel: "Sair",
+      destructive: true,
+    });
+    if (!confirmed) return;
+    void logout().catch((error) =>
+      notifyError(error instanceof Error ? error.message : "Não foi possível sair."),
+    );
+  };
 
   return (
     <Screen scroll scrollToTopSignal={scrollToTopSignal}>

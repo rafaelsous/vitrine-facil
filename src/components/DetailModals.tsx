@@ -1,18 +1,33 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Dimensions,
   FlatList,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   Text,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChevronLeft, ChevronRight, TriangleAlert, X } from "lucide-react-native";
 
-import { money } from "../lib/format";
-import type { Product, Sale } from "../store/AppStore";
+import { formatMoneyInput, money, moneyInputValue, parseMoney } from "../lib/format";
+import {
+  RECEIVABLE_STATUS_LABEL,
+  customerBalance,
+  isFiado,
+  receivableStatus,
+  saleBalance,
+} from "../lib/receivables";
+import { errorMessage, notifyError, notifySuccess } from "../lib/toast";
+import { customerStats, formatPhoneInput } from "../lib/customers";
+import { Chip } from "./Chip";
+import { Field } from "./Field";
+import { formatDateBR } from "./DateField";
+import type { Customer, Product, Sale } from "../store/AppStore";
 import { getThemeColors } from "../theme";
 import { ActionLink } from "./ActionLink";
 import { Button } from "./Button";
@@ -27,6 +42,8 @@ type ShellProps = {
   editLabel: string;
   onDelete: () => void;
   deleteLabel: string;
+  /** Incrementar rola o conteúdo até o fim (ex.: abrir formulário). */
+  scrollToEndSignal?: number;
   children: ReactNode;
 };
 
@@ -44,13 +61,33 @@ function DetailShell({
   editLabel,
   onDelete,
   deleteLabel,
+  scrollToEndSignal = 0,
   children,
 }: Readonly<ShellProps>) {
   const colors = getThemeColors(isDark);
+  const insets = useSafeAreaInsets();
+  const scrollRef = useRef<{ scrollToEnd: (options?: { animated?: boolean }) => void }>(null);
+  useEffect(() => {
+    if (scrollToEndSignal > 0) {
+      // Pequeno atraso para o formulário entrar na árvore antes de rolar.
+      const timer = setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [scrollToEndSignal]);
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View className="flex-1" style={{ backgroundColor: colors.background }}>
-        <View className="flex-row items-center justify-between px-5 pb-2 pt-14">
+      {/* Sem KeyboardAvoidingView, o teclado cobria o formulário de
+          pagamento e os botões do rodapé dentro do modal. */}
+      <KeyboardAvoidingView
+        className="flex-1"
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        style={{ backgroundColor: colors.background }}
+      >
+        <View
+          className="flex-row items-center justify-between px-5 pb-2"
+          style={{ paddingTop: Math.max(insets.top, 16) + 8 }}
+        >
           <Text
             accessibilityRole="header"
             className="flex-1 text-2xl font-bold"
@@ -69,15 +106,22 @@ function DetailShell({
           </Pressable>
         </View>
         <ScrollView
+          ref={scrollRef as never}
           className="flex-1 px-5"
-          contentContainerStyle={{ paddingBottom: 24 }}
+          contentContainerStyle={{ paddingBottom: 32 }}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          automaticallyAdjustKeyboardInsets
         >
           {children}
         </ScrollView>
         <View
-          className="border-t px-5 pb-8 pt-4"
-          style={{ borderColor: colors.border, backgroundColor: colors.surface }}
+          className="border-t px-5 pt-4"
+          style={{
+            borderColor: colors.border,
+            backgroundColor: colors.surface,
+            paddingBottom: Math.max(insets.bottom, 16),
+          }}
         >
           <Button label={editLabel} onPress={onEdit} />
           <View className="mt-1 items-center">
@@ -89,7 +133,7 @@ function DetailShell({
             />
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -352,28 +396,205 @@ export function ProductDetailModal({
   );
 }
 
+type SalePaymentFormProps = {
+  balance: number;
+  isDark: boolean;
+  onCancel: () => void;
+  onSubmit: (amount: number, method: string) => Promise<void>;
+};
+
+/** Formulário de pagamento (parcial ou total) de um fiado em aberto. */
+function SalePaymentForm({ balance, isDark, onCancel, onSubmit }: Readonly<SalePaymentFormProps>) {
+  const colors = getThemeColors(isDark);
+  const [amount, setAmount] = useState(moneyInputValue(balance));
+  const [method, setMethod] = useState("Pix");
+  const [error, setError] = useState<string>();
+
+  const submit = async () => {
+    const parsed = parseMoney(amount);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setError("Informe um valor maior que zero.");
+      return;
+    }
+    if (parsed > balance) {
+      setError(`O pagamento não pode passar do saldo de ${money(balance)}.`);
+      return;
+    }
+    await onSubmit(parsed, method);
+  };
+
+  return (
+    <View
+      className="mt-5 rounded-2xl border p-4"
+      style={{ borderColor: colors.border, backgroundColor: colors.surface }}
+    >
+      <Text className="mb-3 text-base font-bold" style={{ color: colors.text }}>
+        Registrar pagamento
+      </Text>
+      <Field
+        label="Valor recebido (R$)"
+        value={amount}
+        onChangeText={(value) => {
+          setAmount(formatMoneyInput(value));
+          setError(undefined);
+        }}
+        keyboardType="numeric"
+        placeholder="Ex.: 50,00"
+        required
+        error={error}
+        helperText={`Saldo a receber: ${money(balance)}. Pode ser parcial.`}
+      />
+      <View className="mb-4 flex-row flex-wrap gap-y-2">
+        {PAYMENT_METHODS.map((item) => (
+          <Chip
+            key={item}
+            label={item}
+            selected={method === item}
+            onPress={() => setMethod(item)}
+          />
+        ))}
+      </View>
+      {/* Empilhados em largura total: lado a lado, "Confirmar
+          pagamento" quebrava em duas linhas e desalinhava a altura. */}
+      <View className="gap-3">
+        <Button label="Confirmar pagamento" onPress={() => void submit()} />
+        <Button label="Cancelar" secondary onPress={onCancel} />
+      </View>
+    </View>
+  );
+}
+
+type FiadoSectionProps = {
+  sale: Sale;
+  isDark: boolean;
+  paymentOpen: boolean;
+  onOpenPayment: () => void;
+  onCancelPayment: () => void;
+  onSubmitPayment: (amount: number, method: string) => Promise<void>;
+};
+
+/** Bloco do fiado nos detalhes: vencimento, saldo, pagamentos e registro. */
+function FiadoSection({
+  sale,
+  isDark,
+  paymentOpen,
+  onOpenPayment,
+  onCancelPayment,
+  onSubmitPayment,
+}: Readonly<FiadoSectionProps>) {
+  const colors = getThemeColors(isDark);
+  const balance = saleBalance(sale);
+  const status = receivableStatus(sale);
+  let statusColor: string = colors.warning;
+  if (status === "vencido") statusColor = colors.danger;
+  else if (status === "pago") statusColor = colors.success;
+  return (
+    <>
+      <InfoRow
+        label="Vencimento"
+        value={sale.dueDate ? formatDateBR(new Date(`${sale.dueDate}T00:00:00`)) : "Não informado"}
+        isDark={isDark}
+      />
+      <InfoRow label="Já pago" value={money(sale.amountPaid)} isDark={isDark} />
+      <InfoRow label="Saldo a receber" value={money(balance)} isDark={isDark} strong />
+      <View className="flex-row items-center gap-2 py-3">
+        <Text className="text-base" style={{ color: colors.muted }}>
+          Situação:
+        </Text>
+        <Text className="text-base font-bold" style={{ color: statusColor }}>
+          {RECEIVABLE_STATUS_LABEL[status]}
+        </Text>
+      </View>
+      {sale.payments.length > 0 ? (
+        <View className="mt-2">
+          <Text className="mb-2 text-base font-bold" style={{ color: colors.text }}>
+            Pagamentos registrados
+          </Text>
+          {sale.payments.map((payment) => (
+            <View
+              key={payment.id}
+              className="flex-row items-center justify-between border-b py-2"
+              style={{ borderColor: colors.border }}
+            >
+              <Text className="text-base" style={{ color: colors.muted }}>
+                {new Date(payment.paidAt).toLocaleDateString("pt-BR")} · {payment.method}
+              </Text>
+              <Text className="text-base font-semibold" style={{ color: colors.success }}>
+                {money(payment.amount)}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+      {balance > 0 && !paymentOpen ? (
+        <View className="mt-5">
+          <Button label="Registrar pagamento" onPress={onOpenPayment} />
+        </View>
+      ) : null}
+      {balance > 0 && paymentOpen ? (
+        <SalePaymentForm
+          balance={balance}
+          isDark={isDark}
+          onCancel={onCancelPayment}
+          onSubmit={onSubmitPayment}
+        />
+      ) : null}
+      <Text className="mt-4 text-base" style={{ color: colors.muted }}>
+        No fiado, a receita entra no Financeiro a cada pagamento registrado. Editar ou excluir a
+        venda ajusta estoque e financeiro automaticamente; venda com pagamentos registrados não pode
+        ser editada.
+      </Text>
+    </>
+  );
+}
+
 type SaleDetailProps = {
   sale?: Sale;
   product?: Product;
+  customer?: Customer;
   isDark: boolean;
   onClose: () => void;
   onEdit: (sale: Sale) => void;
   onDelete: (sale: Sale) => void;
+  onRegisterPayment: (saleId: string, amount: number, method: string) => Promise<number>;
 };
+
+const PAYMENT_METHODS = ["Pix", "Dinheiro", "Cartão"];
 
 export function SaleDetailModal({
   sale,
   product,
+  customer,
   isDark,
   onClose,
   onEdit,
   onDelete,
+  onRegisterPayment,
 }: Readonly<SaleDetailProps>) {
   const colors = getThemeColors(isDark);
+  const [paymentOpen, setPaymentOpen] = useState(false);
+  const [scrollToEndSignal, setScrollToEndSignal] = useState(0);
   if (!sale) return null;
   const productName = product?.name ?? "Produto removido";
   const unitPrice = sale.quantity > 0 ? sale.total / sale.quantity : sale.total;
   const date = new Date(sale.date);
+  const fiado = isFiado(sale);
+
+  const submitPayment = async (amount: number, method: string) => {
+    try {
+      const remaining = await onRegisterPayment(sale.id, amount, method);
+      setPaymentOpen(false);
+      if (remaining > 0) {
+        notifySuccess(`Pagamento registrado. Ainda faltam ${money(remaining)}.`);
+      } else {
+        notifySuccess("Fiado quitado. Pagamento registrado no Financeiro.");
+        onClose();
+      }
+    } catch (error) {
+      notifyError(errorMessage(error, "Não foi possível registrar o pagamento."));
+    }
+  };
+
   return (
     <DetailShell
       visible
@@ -384,6 +605,7 @@ export function SaleDetailModal({
       onEdit={() => onEdit(sale)}
       deleteLabel="Excluir venda"
       onDelete={() => onDelete(sale)}
+      scrollToEndSignal={scrollToEndSignal}
     >
       <View className="flex-row items-center gap-4 py-4">
         <ProductThumbnail
@@ -415,10 +637,152 @@ export function SaleDetailModal({
       <InfoRow label="Preço unitário" value={money(unitPrice)} isDark={isDark} />
       <InfoRow label="Forma de pagamento" value={sale.payment} isDark={isDark} />
       <InfoRow label="Total da venda" value={money(sale.total)} isDark={isDark} strong />
-      <Text className="mt-4 text-base" style={{ color: colors.muted }}>
-        Esta venda lançou uma receita de {money(sale.total)} no Financeiro e baixou {sale.quantity}{" "}
-        un. do estoque. Editar ou excluir a venda ajusta os dois automaticamente.
+      <InfoRow label="Cliente" value={customer ? customer.name : "Sem cliente"} isDark={isDark} />
+      {customer?.phone ? (
+        <InfoRow
+          label="Telefone / WhatsApp"
+          value={formatPhoneInput(customer.phone)}
+          isDark={isDark}
+        />
+      ) : null}
+      {fiado ? (
+        <FiadoSection
+          sale={sale}
+          isDark={isDark}
+          paymentOpen={paymentOpen}
+          onOpenPayment={() => {
+            setPaymentOpen(true);
+            setScrollToEndSignal((signal) => signal + 1);
+          }}
+          onCancelPayment={() => setPaymentOpen(false)}
+          onSubmitPayment={submitPayment}
+        />
+      ) : (
+        <Text className="mt-4 text-base" style={{ color: colors.muted }}>
+          Esta venda lançou uma receita de {money(sale.total)} no Financeiro e baixou{" "}
+          {sale.quantity} un. do estoque. Editar ou excluir a venda ajusta os dois automaticamente.
+        </Text>
+      )}
+    </DetailShell>
+  );
+}
+
+type CustomerDetailProps = {
+  customer: Customer | null;
+  sales: Sale[];
+  products: Product[];
+  isDark: boolean;
+  onClose: () => void;
+  onEdit: (customer: Customer) => void;
+  onDelete: (customer: Customer) => void;
+};
+
+/**
+ * Detalhes do cliente, no mesmo formato de produto e venda: a lista
+ * fica para consultar, e editar/excluir vivem aqui, com o contexto do
+ * histórico e do fiado em aberto.
+ */
+export function CustomerDetailModal({
+  customer,
+  sales,
+  products,
+  isDark,
+  onClose,
+  onEdit,
+  onDelete,
+}: Readonly<CustomerDetailProps>) {
+  const colors = getThemeColors(isDark);
+  if (!customer) return null;
+  const balance = customerBalance(sales, customer.id);
+  const stats = customerStats(sales, products, customer.id);
+  const ownSales = sales
+    .filter((sale) => sale.customerId === customer.id)
+    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  const productName = (sale: Sale) =>
+    products.find((product) => product.id === sale.productId)?.name ?? "Produto removido";
+
+  return (
+    <DetailShell
+      visible
+      title="Detalhes do cliente"
+      isDark={isDark}
+      onClose={onClose}
+      editLabel="Editar cliente"
+      onEdit={() => onEdit(customer)}
+      deleteLabel="Excluir cliente"
+      onDelete={() => onDelete(customer)}
+    >
+      <Text className="py-4 text-2xl font-bold" style={{ color: colors.text }}>
+        {customer.name}
       </Text>
+      {balance > 0 ? (
+        <View
+          className="mb-2 flex-row items-center gap-2 rounded-2xl border p-4"
+          style={{ borderColor: colors.warning, backgroundColor: colors.selectedSurface }}
+        >
+          <TriangleAlert color={colors.warning} size={20} />
+          <Text className="flex-1 text-base font-semibold" style={{ color: colors.warning }}>
+            Tem {money(balance)} a receber no fiado.
+          </Text>
+        </View>
+      ) : null}
+      <InfoRow
+        label="Telefone / WhatsApp"
+        value={customer.phone ? formatPhoneInput(customer.phone) : "Não informado"}
+        isDark={isDark}
+      />
+      {customer.notes ? (
+        <InfoRow label="Observações" value={customer.notes} isDark={isDark} />
+      ) : null}
+      <InfoRow
+        label="Compras registradas"
+        value={`${stats.purchaseCount} ${stats.purchaseCount === 1 ? "compra" : "compras"}`}
+        isDark={isDark}
+      />
+      <InfoRow label="Total comprado" value={money(stats.totalPurchased)} isDark={isDark} strong />
+      {stats.topCategory ? (
+        <InfoRow label="Categoria que mais compra" value={stats.topCategory} isDark={isDark} />
+      ) : null}
+      <InfoRow label="Saldo a receber" value={money(balance)} isDark={isDark} strong />
+
+      <Text className="mb-2 mt-6 text-lg font-bold" style={{ color: colors.text }}>
+        Últimas compras
+      </Text>
+      {ownSales.length === 0 ? (
+        <Text className="text-base" style={{ color: colors.muted }}>
+          Nenhuma compra registrada ainda. As vendas vinculadas a este cliente aparecem aqui.
+        </Text>
+      ) : (
+        ownSales.slice(0, 10).map((sale) => (
+          <View
+            key={sale.id}
+            className="flex-row items-center justify-between gap-4 border-b py-3"
+            style={{ borderColor: colors.border }}
+          >
+            <View className="flex-1">
+              <Text className="text-base font-semibold" style={{ color: colors.text }}>
+                {productName(sale)}
+                {sale.variantLabel ? ` · Tam. ${sale.variantLabel}` : ""}
+              </Text>
+              <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
+                {new Date(sale.date).toLocaleDateString("pt-BR")} · {sale.payment}
+                {isFiado(sale) && saleBalance(sale) > 0
+                  ? ` · faltam ${money(saleBalance(sale))}`
+                  : ""}
+              </Text>
+            </View>
+            <Text className="text-base font-bold" style={{ color: colors.text }}>
+              {money(sale.total)}
+            </Text>
+          </View>
+        ))
+      )}
+      {ownSales.length > 10 ? (
+        <Text className="mt-3 text-sm" style={{ color: colors.muted }}>
+          Mostrando as 10 compras mais recentes de {ownSales.length}. O histórico completo fica na
+          aba Vendas.
+        </Text>
+      ) : null}
     </DetailShell>
   );
 }
