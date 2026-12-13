@@ -31,7 +31,13 @@ validada com uma loja real como caso-piloto.
   abrem em visualizador de tela cheia em carrossel com setas e
   deslizar, preço,
   custo, margem, estoque por tamanho e alerta), onde ficam as ações de
-  editar e excluir; busca sem diferenciar acentos, filtro por
+  editar e excluir; nos detalhes também fica **Compartilhar no
+  WhatsApp**: abre um editor com texto pronto e editável (nome, preço e
+  tamanhos com estoque — ajuste para promoção/época do ano) e envia com
+  a foto principal anexada (sem foto, só o texto); o contato é escolhido
+  dentro do WhatsApp. Como usa a biblioteca nativa `react-native-share`,
+  essa função só aparece em APK gerado após `prebuild` (não no Expo Go);
+  busca sem diferenciar acentos, filtro por
   **Todos / Estoque baixo / Esgotados** (com contagem) e alertas de
   estoque baixo/esgotado.
 - **Clientes**: cadastro com nome, telefone/WhatsApp (com máscara) e

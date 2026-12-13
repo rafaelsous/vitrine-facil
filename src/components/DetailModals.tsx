@@ -32,6 +32,7 @@ import { getThemeColors } from "../theme";
 import { ActionLink } from "./ActionLink";
 import { Button } from "./Button";
 import { ProductThumbnail } from "./ProductThumbnail";
+import { ShareProductModal } from "./ShareProductModal";
 
 type ShellProps = {
   visible: boolean;
@@ -292,6 +293,7 @@ export function ProductDetailModal({
 }: Readonly<ProductDetailProps>) {
   const colors = getThemeColors(isDark);
   const [viewerIndex, setViewerIndex] = useState<number>();
+  const [shareOpen, setShareOpen] = useState(false);
   if (!product) return null;
   const visiblePhotos = product.photos.filter((photo) => photo.url);
   const isOut = product.stock === 0;
@@ -356,6 +358,13 @@ export function ProductDetailModal({
           </Text>
         </View>
       )}
+      <View className="my-3">
+        <Button
+          label="Compartilhar no WhatsApp"
+          accessibilityLabel={`Compartilhar ${product.name} no WhatsApp`}
+          onPress={() => setShareOpen(true)}
+        />
+      </View>
       <InfoRow label="Categoria" value={product.category} isDark={isDark} />
       {product.color ? <InfoRow label="Cor" value={product.color} isDark={isDark} /> : null}
       <InfoRow label="Preço de venda" value={money(product.price)} isDark={isDark} strong />
@@ -385,6 +394,14 @@ export function ProductDetailModal({
           initialIndex={viewerIndex}
           productName={product.name}
           onClose={() => setViewerIndex(undefined)}
+        />
+      )}
+      {shareOpen && (
+        <ShareProductModal
+          key={product.id}
+          product={product}
+          isDark={isDark}
+          onClose={() => setShareOpen(false)}
         />
       )}
       <InfoRow
