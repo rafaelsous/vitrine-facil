@@ -6,9 +6,7 @@
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#5B21B6",
-    "assetBundlePatterns": [
-      "**/*"
-    ],
+    "assetBundlePatterns": ["**/*"],
     "android": {
       "package": "com.vitrinefacil.app",
       "adaptiveIcon": {
@@ -50,13 +48,8 @@
       [
         "react-native-share",
         {
-          "android": [
-            "com.whatsapp",
-            "com.whatsapp.w4b"
-          ],
-          "ios": [
-            "whatsapp"
-          ]
+          "android": ["com.whatsapp", "com.whatsapp.w4b"],
+          "ios": ["whatsapp"]
         }
       ]
     ],
