@@ -184,7 +184,7 @@ export function CustomerPickerModal({
           ) : (
             <>
               <View
-                className="mb-3 min-h-[56px] flex-row items-center rounded-2xl border px-4"
+                className="mb-3 min-h-[56px] flex-row items-center rounded-3xl border px-4"
                 style={{ backgroundColor: colors.surface, borderColor: colors.inputBorder }}
               >
                 <Search color={colors.muted} size={20} />
@@ -233,7 +233,7 @@ export function CustomerPickerModal({
                     accessibilityState={{ selected: customer.id === selectedCustomerId }}
                     onPress={() => pick(customer)}
                     android_ripple={{ color: colors.selectedSurface }}
-                    className="mb-2 min-h-[56px] flex-row items-center justify-between rounded-2xl border-2 px-4 py-3"
+                    className="mb-2 min-h-[56px] flex-row items-center justify-between rounded-3xl border-2 px-4 py-3"
                     style={{
                       backgroundColor:
                         customer.id === selectedCustomerId

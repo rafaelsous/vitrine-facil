@@ -54,7 +54,7 @@ export function DateField({
         accessibilityRole="button"
         accessibilityLabel={`${label}: ${value ? formatDateBR(value) : "não selecionada"}. Toque para abrir o calendário.`}
         onPress={() => setOpen(true)}
-        className="min-h-[56px] flex-row items-center gap-2 rounded-2xl border px-4 py-3"
+        className="min-h-[56px] flex-row items-center gap-2 rounded-3xl border px-4 py-3"
         style={{ backgroundColor: colors.surface, borderColor: colors.inputBorder }}
       >
         <CalendarDays color={colors.primaryText} size={20} />

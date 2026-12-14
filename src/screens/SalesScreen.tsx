@@ -233,7 +233,7 @@ export function SalesScreen({
             </Title>
             {sales.length > 0 ? (
               <View
-                className="mb-4 min-h-[56px] flex-row items-center rounded-2xl border px-4"
+                className="mb-4 min-h-[56px] flex-row items-center rounded-3xl border px-4"
                 style={{ backgroundColor: colors.surface, borderColor: colors.inputBorder }}
               >
                 <Search color={colors.muted} size={20} />

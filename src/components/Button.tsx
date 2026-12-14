@@ -55,7 +55,7 @@ export function Button({
       disabled={isDisabled}
       onPress={onPress}
       android_ripple={{ color: colors.selectedSurface }}
-      className="min-h-[52px] flex-row items-center justify-center gap-2 rounded-2xl px-4 py-3"
+      className="min-h-[52px] flex-row items-center justify-center gap-2 rounded-full px-6 py-3"
       style={{ backgroundColor, borderColor, borderWidth: secondary ? 2 : 1 }}
     >
       {loading && <ActivityIndicator color={textColor} size="small" />}

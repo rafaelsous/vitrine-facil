@@ -1,7 +1,5 @@
 # Vitrine Fácil
 
-[![CI](https://github.com/rafaelsous/vitrine-facil/actions/workflows/ci.yml/badge.svg)](https://github.com/rafaelsous/vitrine-facil/actions/workflows/ci.yml)
-
 Aplicativo mobile para uma microempresa (MEI) do comércio de roupas, calçados,
 bolsas e variedades gerenciar produtos, estoque, vendas e movimentações
 financeiras pelo celular.
@@ -104,6 +102,9 @@ validada com uma loja real como caso-piloto.
   campos e chips têm pelo menos ~3:1, para os limites ficarem claros;
   estados desabilitados/esgotados usam cores próprias em vez de
   transparência forte, que derrubava o contraste do texto.
+- Formatos arredondados no padrão atual (Material 3 Expressive/iOS):
+  botões em pílula, campos e buscas com cantos de 24px, cartões de
+  16px e modais de 24px.
 - Fonte do sistema (Roboto no Android), respeitando o tamanho de fonte
   configurado no aparelho; textos principais a partir de 14–16px.
 - Alvos de toque de pelo menos 44px, rótulos para leitores de tela,

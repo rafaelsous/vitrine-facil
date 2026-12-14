@@ -313,7 +313,7 @@ function SaleFormFields(props: Readonly<SaleFormFieldsProps>) {
         }
         onPress={() => setCustomerPickerOpen(true)}
         android_ripple={{ color: colors.selectedSurface }}
-        className="min-h-[56px] flex-row items-center gap-2 rounded-2xl border px-4 py-3"
+        className="min-h-[56px] flex-row items-center gap-2 rounded-3xl border px-4 py-3"
         style={{ backgroundColor: colors.surface, borderColor: colors.inputBorder }}
       >
         <UserRound color={colors.primaryText} size={20} />
@@ -376,7 +376,7 @@ function SaleFormHeader({
         Pesquise e toque em um produto para vender
       </Text>
       <View
-        className="mb-3 min-h-[56px] flex-row items-center rounded-2xl border px-4"
+        className="mb-3 min-h-[56px] flex-row items-center rounded-3xl border px-4"
         style={{ backgroundColor: colors.surface, borderColor: colors.inputBorder }}
       >
         <Search color={colors.muted} size={20} />

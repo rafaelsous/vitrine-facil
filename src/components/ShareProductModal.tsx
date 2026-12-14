@@ -93,7 +93,7 @@ export function ShareProductModal({ product, isDark, onClose }: Readonly<Props>)
             onChangeText={setMessage}
             multiline
             textAlignVertical="top"
-            className="mt-4 min-h-[180px] rounded-2xl border px-4 py-3 text-base"
+            className="mt-4 min-h-[180px] rounded-3xl border px-4 py-3 text-base"
             style={{
               color: colors.text,
               borderColor: colors.inputBorder,

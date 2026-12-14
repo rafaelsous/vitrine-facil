@@ -64,7 +64,7 @@ export function Field({
         {required ? <Text style={{ color: colors.danger }}> *</Text> : null}
       </Text>
       <View
-        className="min-h-[56px] flex-row items-center rounded-2xl border px-4"
+        className="min-h-[56px] flex-row items-center rounded-3xl border px-4"
         style={{
           backgroundColor: colors.surface,
           borderColor: error ? colors.danger : colors.inputBorder,
