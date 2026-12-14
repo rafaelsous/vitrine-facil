@@ -1,5 +1,7 @@
 # Vitrine Fácil
 
+[![CI](https://github.com/rafaelsous/vitrine-facil/actions/workflows/ci.yml/badge.svg)](https://github.com/rafaelsous/vitrine-facil/actions/workflows/ci.yml)
+
 Aplicativo mobile para uma microempresa (MEI) do comércio de roupas, calçados,
 bolsas e variedades gerenciar produtos, estoque, vendas e movimentações
 financeiras pelo celular.
