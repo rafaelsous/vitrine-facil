@@ -10,6 +10,7 @@ import { SaleFormModal } from "../components/SaleFormModal";
 import { ListPaginationFooter } from "../components/ListPaginationFooter";
 import { useIncrementalList } from "../components/useIncrementalList";
 import { confirmAction } from "../lib/confirm";
+import { saleItemsSummary } from "../lib/saleCart";
 import { notifyError, notifySuccess, notifyWarning } from "../lib/toast";
 import { Sale, useApp } from "../store/AppStore";
 import {
@@ -40,6 +41,7 @@ function SaleHistoryRow({
   onPress,
 }: Readonly<{
   sale: Sale;
+  /** Resumo dos itens: primeiro produto + "+N itens" quando há mais. */
   productName: string;
   customerName?: string;
   isDark: boolean;
@@ -66,7 +68,9 @@ function SaleHistoryRow({
           </Text>
           <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
             {new Date(sale.date).toLocaleDateString("pt-BR")} · {sale.quantity} un.
-            {sale.variantLabel ? ` · Tam. ${sale.variantLabel}` : ""} · {sale.payment}
+            {sale.items.length === 1 && sale.variantLabel
+              ? ` · Tam. ${sale.variantLabel}`
+              : ""} · {sale.payment}
             {" · "}
             {customerName ?? "Sem cliente"}
           </Text>
@@ -118,8 +122,11 @@ export function SalesScreen({
   const [listResetSignal, setListResetSignal] = useState(0);
   const listRef = useRef<FlatList<Sale>>(null);
 
-  const productNameOf = (sale: Sale) =>
-    products.find((item) => item.id === sale.productId)?.name ?? "Produto removido";
+  const productNameOf = (sale: Sale) => {
+    const firstName =
+      products.find((item) => item.id === sale.items[0]?.productId)?.name ?? "Produto removido";
+    return saleItemsSummary(firstName, sale.items.length);
+  };
   const customerNameOf = (sale: Sale) =>
     customers.find((item) => item.id === sale.customerId)?.name;
 
@@ -128,9 +135,16 @@ export function SalesScreen({
     if (!normalizedQuery) return sales;
     return sales.filter((sale) =>
       normalizeSearch(
-        `${products.find((item) => item.id === sale.productId)?.name ?? ""} ${
+        `${sale.items
+          .map(
+            (item) =>
+              `${products.find((product) => product.id === item.productId)?.name ?? ""} ${
+                item.variantLabel ?? ""
+              }`,
+          )
+          .join(" ")} ${
           customers.find((item) => item.id === sale.customerId)?.name ?? "Sem cliente"
-        } ${sale.payment} ${sale.variantLabel ?? ""}`,
+        } ${sale.payment}`,
       ).includes(normalizedQuery),
     );
   }, [sales, products, customers, query]);
@@ -307,6 +321,7 @@ export function SalesScreen({
       <SaleDetailModal
         sale={detailSale}
         product={products.find((item) => item.id === detailSale?.productId)}
+        products={products}
         customer={customers.find((item) => item.id === detailSale?.customerId)}
         onRegisterPayment={registerSalePayment}
         isDark={isDark}

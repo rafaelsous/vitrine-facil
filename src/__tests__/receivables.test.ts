@@ -95,6 +95,20 @@ describe("clientes: telefone e histórico", () => {
       totalPurchased: 230,
       topCategory: "Roupas",
     });
+    // Venda com vários produtos: categoria soma item a item.
+    const multiItemSales = [
+      {
+        customerId: "c1",
+        productId: "p1",
+        quantity: 5,
+        total: 300,
+        items: [
+          { productId: "p1", quantity: 1 },
+          { productId: "p2", quantity: 4 },
+        ],
+      },
+    ];
+    expect(customerStats(multiItemSales, products, "c1").topCategory).toBe("Calçados");
     expect(customerStats(sales, products, "ninguem")).toEqual({
       purchaseCount: 0,
       totalPurchased: 0,

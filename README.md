@@ -53,9 +53,12 @@ validada com uma loja real como caso-piloto.
   cliente ou pagamento, selo do fiado A receber / Parcial / Vencido /
   Pago e paginação ao rolar). O botão fixo **Registrar nova venda**, na
   parte inferior, abre a tela própria de registro
-  (`src/components/SaleFormModal.tsx`) com busca e filtro por categoria,
-  seleção de produto e do tamanho vendido (quando o produto tem
-  variações), quantidade com botões −/+, **cliente obrigatório em toda
+  (`src/components/SaleFormModal.tsx`) com busca e filtro por categoria e
+  **carrinho de itens**: tocar num produto adiciona 1 unidade (com o
+  primeiro tamanho com estoque, quando tem variações; tocar de novo
+  incrementa), e na seção **Itens da venda** dá para trocar o tamanho,
+  ajustar a quantidade com botões −/+ e remover itens — uma venda pode
+  ter **vários produtos**. Também pede **cliente obrigatório em toda
   venda** (com busca e cadastro rápido sem sair da venda, para manter o
   histórico de compras), forma de pagamento (Pix, Dinheiro, Cartão ou
   Fiado) e total sempre visível no rodapé. Ao confirmar, volta para a
@@ -67,10 +70,18 @@ validada com uma loja real como caso-piloto.
   formas, a receita entra na hora. Tocar numa venda abre a **tela de
   detalhes da venda** (produto, cliente, tamanho, quantidade, preço
   unitário, pagamento, data/hora, total e, no fiado, vencimento, já pago,
-  saldo e pagamentos), onde ficam editar, excluir e registrar pagamento.
+  saldo e pagamentos, com a lista de itens da venda), onde ficam editar,
+  excluir e registrar pagamento.
   Venda com pagamentos registrados não pode ser editada. Registrar uma
   venda baixa o estoque automaticamente. Vendas antigas sem cliente
   aparecem como "Sem cliente"; ao editá-las, é preciso selecionar um.
+- **Rede lenta/dados móveis**: o login e a abertura do app não esperam
+  baixar todos os dados — o app entra com o cache local da loja
+  (AsyncStorage, sem URLs de foto/logo) e atualiza em segundo plano; as
+  consultas de carga rodam em paralelo, só com as colunas necessárias, e
+  as recargas automáticas (realtime/volta ao app) são agrupadas. As
+  requisições têm timeout (25s; 120s para upload no Storage) com
+  mensagem de conexão em português, em vez de travar para sempre.
 - **Financeiro**: saldo, entradas e saídas do mês, filtros cumulativos
   por período (data inicial e final em dd/MM/yyyy, com calendário nativo
   do `@react-native-community/datetimepicker`, só data sem hora) e por
@@ -135,7 +146,7 @@ src/
   store/AppStore.tsx     Estado global e operações com o Supabase
   theme.ts               Tokens de cor dos temas claro/escuro
 supabase/
-  migrations/            Schema, policies e funções do banco (0001 a 0008)
+  migrations/            Schema, policies e funções do banco (0001 a 0009)
   seed.sql               Dados de demonstração (somente desenvolvimento)
 ```
 
@@ -161,7 +172,13 @@ No SQL Editor do seu projeto Supabase, execute as migrations **nesta ordem**:
 | 6     | `0006_product_photos.sql`            | Fotos de produto: tabela `product_photos` e bucket privado `product-photos`        |
 | 7     | `0007_product_photos_policy_fix.sql` | Corrige as policies de insert das fotos (upload recusado por RLS)                  |
 | 8     | `0008_customers_and_receivables.sql` | Clientes, cliente obrigatório na venda, fiado com vencimento e pagamentos parciais |
+| 9     | `0009_multi_item_sales.sql`          | Venda com vários produtos: RPCs `create_sale_items`/`update_sale_items`            |
 
+A migration `0009` (venda com vários produtos) deve ser aplicada
+**junto com a versão nova do app, na mesma janela**: o app novo registra
+vendas pelas RPCs `create_sale_items`/`update_sale_items` e sem a
+migration o registro de venda falha. As RPCs antigas de item único
+continuam existindo, então o app antigo segue funcionando até a troca.
 A migration `0006` (fotos) pode ser aplicada a qualquer momento antes de
 usar as fotos; sem ela o app funciona normalmente, apenas sem fotos.
 A migration `0008` (clientes/fiado) deve ser aplicada **junto com a
@@ -389,6 +406,30 @@ reiniciando depois) e manter o projeto num caminho curto (ex.: `C:\vf`).
 Após mudar algo nativo, rode `npx expo prebuild --platform android
 --clean` antes do `gradlew.bat assembleRelease`.
 
+## Backup semanal do Supabase
+
+No plano gratuito não há backup automático diário, então faça backup
+manual toda semana, guardando fora do repositório (nuvem pessoal ou HD
+externo) e mantendo as 4 últimas semanas:
+
+```powershell
+$data = Get-Date -Format "yyyy-MM-dd"
+New-Item -ItemType Directory -Force "C:\Backups\vitrine-facil\$data"
+npx supabase db dump --remote --role-only -f "C:\Backups\vitrine-facil\$data\roles.sql"
+npx supabase db dump --remote -f "C:\Backups\vitrine-facil\$data\schema.sql"
+npx supabase db dump --remote --data-only --use-copy -f "C:\Backups\vitrine-facil\$data\data.sql"
+$env:SUPABASE_URL = "https://SEU-PROJETO.supabase.co"
+$env:SUPABASE_SERVICE_ROLE_KEY = "<chave service_role do painel>"
+node scripts/backup-storage.mjs "C:\Backups\vitrine-facil\$data"
+Remove-Item Env:SUPABASE_SERVICE_ROLE_KEY
+```
+
+O dump do banco **não** inclui os arquivos do Storage; quem copia as
+fotos de produto e as logos é o `scripts/backup-storage.mjs`. Não use
+`supabase storage cp` para isso: na CLI atual ele não copia do projeto
+remoto para a máquina local ("Unsupported operation"). A chave
+service_role fica só no terminal, nunca no `.env` do app nem em commit.
+
 ## Preparar para uso real (limpar dados de teste)
 
 Quando os testes acabarem e a loja for usar de verdade, limpe os dados
@@ -451,9 +492,9 @@ usuário e a loja recém-criados.
 
 ## Limitações conhecidas
 
-- Cada venda tem um único produto (quantidade variável); venda com vários
-  itens diferentes ainda não é suportada.
-- Sem modo offline: é preciso conexão para consultar e registrar dados.
+- Sem modo offline para registrar: consultar abre com o cache local da
+  loja e atualiza em segundo plano, mas registrar venda, produto ou
+  movimentação exige conexão com o Supabase.
 - Não emite nota fiscal nem integra meios de pagamento; a forma de
   pagamento é apenas um registro.
 - Produto que já foi vendido não pode ser excluído (histórico preservado);
@@ -461,7 +502,8 @@ usuário e a loja recém-criados.
 - Os testes automatizados (`src/__tests__/`, Jest + React Native Testing
   Library) cobrem formatação/validação de valores, formulário de produto,
   estoque baixo/esgotado, filtro financeiro por período, e-mail, toast,
-  componentes básicos e contraste do tema claro; o CI
+  compartilhamento no WhatsApp, clientes/fiado, carrinho de venda com
+  vários itens, componentes básicos e contraste do tema claro; o CI
   (`.github/workflows/ci.yml`) roda typecheck, lint, Sonar, Prettier e
   testes a cada push/pull request. Fluxos com Supabase e gestos no
   aparelho continuam dependendo de teste manual.

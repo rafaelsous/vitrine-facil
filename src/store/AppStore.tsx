@@ -1,4 +1,5 @@
 import { AppState } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   createContext,
   useCallback,
@@ -103,11 +104,24 @@ export type SalePayment = {
   paidAt: string;
 };
 
-export type Sale = {
-  id: string;
+export type SaleItem = {
   productId: string;
   variantId?: string | null;
   variantLabel?: string | null;
+  quantity: number;
+  unitPrice: number;
+  total: number;
+};
+
+export type Sale = {
+  id: string;
+  /** Itens da venda (um ou mais produtos). */
+  items: SaleItem[];
+  /** Legado derivado do primeiro item, para telas antigas. */
+  productId: string;
+  variantId?: string | null;
+  variantLabel?: string | null;
+  /** Legado: soma das quantidades de todos os itens. */
   quantity: number;
   total: number;
   payment: string;
@@ -154,6 +168,15 @@ function getAuthErrorMessage(error: unknown, fallback: string) {
   }
   if (code === "email_not_confirmed") {
     return "Confirme seu e-mail antes de entrar. Verifique também a caixa de spam.";
+  }
+  if (
+    message.includes("network") ||
+    message.includes("fetch") ||
+    message.includes("timeout") ||
+    message.includes("abort") ||
+    message.includes("demorou demais")
+  ) {
+    return "A conexão demorou demais. Verifique sua internet (dados móveis ou Wi-Fi) e tente novamente.";
   }
   if (code === "weak_password") {
     return "A senha é muito fraca. Use pelo menos 6 caracteres.";
@@ -203,11 +226,20 @@ function getOperationErrorMessage(error: unknown, operation: string) {
     "já está quitado",
     "valor de pagamento",
     "saldo a receber",
+    "pelo menos um produto",
+    "itens da venda",
   ];
   if (knownMessages.some((known) => message.includes(known)) && operationError?.message) {
     return operationError.message;
   }
-  if (message.includes("network") || message.includes("fetch") || message.includes("offline")) {
+  if (
+    message.includes("network") ||
+    message.includes("fetch") ||
+    message.includes("offline") ||
+    message.includes("timeout") ||
+    message.includes("abort") ||
+    message.includes("demorou demais")
+  ) {
     return `Não foi possível ${operation}: verifique sua conexão com a internet e tente novamente.`;
   }
   if (error instanceof Error && error.message === "Produto da venda não encontrado.") {
@@ -348,41 +380,186 @@ async function syncProductPhotos(
   }
 }
 
+/**
+ * Cache local dos dados da loja (AsyncStorage), um por loja. Em rede
+ * lenta/dados móveis, a tela abre instantaneamente com a última cópia
+ * conhecida e atualiza em segundo plano, em vez de esperar todas as
+ * consultas. URLs assinadas de fotos NÃO são persistidas (expiram em
+ * 1h): só os caminhos; a URL volta no refresh, sem imagem quebrada.
+ */
+const STORE_CACHE_PREFIX = "vitrine-facil-store-cache:";
+const SESSION_CACHE_KEY = "vitrine-facil-session-cache";
+
+function stripSignedUrls(data: StoreData): StoreData {
+  return {
+    ...data,
+    products: data.products.map((product) => ({
+      ...product,
+      photos: product.photos.map((photo) => ({ ...photo, url: undefined })),
+    })),
+  };
+}
+
+async function readStoreCache(storeId: string): Promise<StoreData | undefined> {
+  try {
+    const raw = await AsyncStorage.getItem(`${STORE_CACHE_PREFIX}${storeId}`);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as StoreData;
+    if (!Array.isArray(parsed.products) || !Array.isArray(parsed.sales)) return undefined;
+    // Cache de versão antiga do app pode não ter items[] nas vendas.
+    parsed.sales = parsed.sales.map((sale) => ({
+      ...sale,
+      items:
+        sale.items ??
+        (sale.productId
+          ? [
+              {
+                productId: sale.productId,
+                variantId: sale.variantId ?? null,
+                variantLabel: sale.variantLabel ?? null,
+                quantity: sale.quantity,
+                unitPrice: sale.quantity > 0 ? sale.total / sale.quantity : sale.total,
+                total: sale.total,
+              },
+            ]
+          : []),
+      payments: sale.payments ?? [],
+    }));
+    parsed.entries = parsed.entries ?? [];
+    parsed.customers = parsed.customers ?? [];
+    return parsed;
+  } catch {
+    return undefined;
+  }
+}
+
+async function writeStoreCache(storeId: string, data: StoreData): Promise<void> {
+  try {
+    await AsyncStorage.setItem(
+      `${STORE_CACHE_PREFIX}${storeId}`,
+      JSON.stringify(stripSignedUrls(data)),
+    );
+  } catch {
+    // Cache é otimização: falhar ao gravar não pode quebrar o refresh.
+  }
+}
+
+type SessionCache = { user: User; stores: Store[]; activeStoreId?: string };
+
+async function readSessionCache(userId: string): Promise<SessionCache | undefined> {
+  try {
+    const raw = await AsyncStorage.getItem(SESSION_CACHE_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as SessionCache;
+    if (parsed.user?.id !== userId || !Array.isArray(parsed.stores)) return undefined;
+    return parsed;
+  } catch {
+    return undefined;
+  }
+}
+
+async function writeSessionCache(cache: SessionCache): Promise<void> {
+  try {
+    await AsyncStorage.setItem(
+      SESSION_CACHE_KEY,
+      JSON.stringify({
+        ...cache,
+        // logoUrl é assinada e expira: persiste só o caminho.
+        stores: cache.stores.map((store) => ({ ...store, logoUrl: undefined })),
+      }),
+    );
+  } catch {
+    // Idem: cache não pode quebrar o fluxo principal.
+  }
+}
+
+/** Logout: apaga cache de sessão e de todas as lojas deste aparelho. */
+async function clearLocalCaches(): Promise<void> {
+  try {
+    const keys = await AsyncStorage.getAllKeys();
+    const cacheKeys = keys.filter(
+      (key) => key.startsWith(STORE_CACHE_PREFIX) || key === SESSION_CACHE_KEY,
+    );
+    if (cacheKeys.length > 0) await AsyncStorage.multiRemove(cacheKeys);
+  } catch {
+    // Sem cache para limpar, o logout segue normalmente.
+  }
+}
+
+type SaleItemRow = {
+  product_id: string;
+  variant_id?: string | null;
+  variant_label?: string | null;
+  quantity: number;
+  unit_price: number | string;
+  total: number | string;
+};
+
+/**
+ * Carrega todos os dados da loja. Todas as consultas independentes vão
+ * num único Promise.all (antes eram lotes sequenciais: em dados móveis
+ * cada ida e volta custava segundos). Itens vêm embutidos nas vendas,
+ * colunas são explícitas e agrupamentos usam Map.
+ */
 async function loadStoreData(storeId: string): Promise<StoreData> {
-  const [productsResponse, salesResponse, entriesResponse] = await Promise.all([
-    supabase.from("products").select("*").eq("store_id", storeId).order("created_at"),
-    supabase.from("sales").select("*").eq("store_id", storeId).order("date", { ascending: false }),
+  const [
+    productsResponse,
+    salesResponse,
+    entriesResponse,
+    variantsResponse,
+    photosResponse,
+    customersResponse,
+    paymentsResponse,
+  ] = await Promise.all([
     supabase
-      .from("finance_entries")
-      .select("*")
+      .from("products")
+      .select("id, name, category, price, cost, stock, low_stock_at, color, size")
+      .eq("store_id", storeId)
+      .order("created_at"),
+    supabase
+      .from("sales")
+      .select(
+        "id, total, payment, date, customer_id, due_date, amount_paid, sale_items(product_id, variant_id, variant_label, quantity, unit_price, total)",
+      )
       .eq("store_id", storeId)
       .order("date", { ascending: false }),
+    supabase
+      .from("finance_entries")
+      .select("id, type, description, amount, date, sale_id")
+      .eq("store_id", storeId)
+      .order("date", { ascending: false }),
+    supabase
+      .from("product_variants")
+      .select("id, product_id, label, stock")
+      .eq("store_id", storeId)
+      .order("created_at"),
+    supabase
+      .from("product_photos")
+      .select("id, product_id, storage_path, position")
+      .eq("store_id", storeId)
+      .order("position")
+      .order("created_at"),
+    supabase
+      .from("customers")
+      .select("id, name, phone, notes")
+      .eq("store_id", storeId)
+      .order("name"),
+    supabase
+      .from("sale_payments")
+      .select("id, sale_id, amount, method, paid_at")
+      .eq("store_id", storeId)
+      .order("paid_at"),
   ]);
   if (productsResponse.error) throw productsResponse.error;
   if (salesResponse.error) throw salesResponse.error;
   if (entriesResponse.error) throw entriesResponse.error;
-  const saleIds = (salesResponse.data ?? []).map((row) => row.id);
-  const itemsResponse = saleIds.length
-    ? await supabase.from("sale_items").select("*").in("sale_id", saleIds)
-    : { data: [], error: null };
-  if (itemsResponse.error) throw itemsResponse.error;
-  const variantsResponse = await supabase
-    .from("product_variants")
-    .select("*")
-    .eq("store_id", storeId)
-    .order("created_at");
-  // Se a migration 0005 ainda não foi aplicada, a tabela não existe:
-  // a Home não pode ficar presa no skeleton por isso. Sem variações,
-  // o restante dos dados carrega normalmente.
+  // Tolerância a migrations pendentes, como antes: sem a tabela, a
+  // parte correspondente carrega vazia e o restante funciona.
   const variantRows = variantsResponse.error ? [] : (variantsResponse.data ?? []);
-  const photosResponse = await supabase
-    .from("product_photos")
-    .select("*")
-    .eq("store_id", storeId)
-    .order("position")
-    .order("created_at");
-  // Sem a migration 0006 a tabela não existe: produtos carregam sem fotos.
   const photoRows = photosResponse.error ? [] : (photosResponse.data ?? []);
+  const customerRows = customersResponse.error ? [] : (customersResponse.data ?? []);
+  const paymentRows = paymentsResponse.error ? [] : (paymentsResponse.data ?? []);
+
   const signedUrls = new Map<string, string>();
   const pathsToSign: string[] = [];
   photoRows.forEach((row) => {
@@ -401,6 +578,36 @@ async function loadStoreData(storeId: string): Promise<StoreData> {
       }
     });
   }
+
+  const variantsByProduct = new Map<string, ProductVariant[]>();
+  variantRows.forEach((variant) => {
+    const list = variantsByProduct.get(variant.product_id) ?? [];
+    list.push({ id: variant.id, label: variant.label, stock: variant.stock });
+    variantsByProduct.set(variant.product_id, list);
+  });
+  const photosByProduct = new Map<string, ProductPhoto[]>();
+  photoRows.forEach((photo) => {
+    const list = photosByProduct.get(photo.product_id) ?? [];
+    list.push({
+      id: photo.id,
+      path: photo.storage_path,
+      position: photo.position,
+      url: signedUrls.get(photo.storage_path),
+    });
+    photosByProduct.set(photo.product_id, list);
+  });
+  const paymentsBySale = new Map<string, SalePayment[]>();
+  paymentRows.forEach((payment) => {
+    const list = paymentsBySale.get(payment.sale_id) ?? [];
+    list.push({
+      id: payment.id,
+      amount: Number(payment.amount),
+      method: payment.method,
+      paidAt: payment.paid_at,
+    });
+    paymentsBySale.set(payment.sale_id, list);
+  });
+
   const products = (productsResponse.data ?? []).map((row) => ({
     id: row.id,
     name: row.name,
@@ -411,61 +618,40 @@ async function loadStoreData(storeId: string): Promise<StoreData> {
     lowStockAt: row.low_stock_at,
     color: row.color,
     size: row.size,
-    variants: variantRows
-      .filter((variant) => variant.product_id === row.id)
-      .map((variant) => ({ id: variant.id, label: variant.label, stock: variant.stock })),
-    photos: photoRows
-      .filter((photo) => photo.product_id === row.id)
-      .map((photo) => ({
-        id: photo.id,
-        path: photo.storage_path,
-        position: photo.position,
-        url: signedUrls.get(photo.storage_path),
-      })),
+    variants: variantsByProduct.get(row.id) ?? [],
+    photos: photosByProduct.get(row.id) ?? [],
   }));
-  const customersResponse = await supabase
-    .from("customers")
-    .select("*")
-    .eq("store_id", storeId)
-    .order("name");
-  // Sem a migration 0008 as tabelas não existem: o restante carrega e
-  // clientes/fiados aparecem vazios até a migration ser aplicada.
-  const customerRows = customersResponse.error ? [] : (customersResponse.data ?? []);
-  const paymentsResponse = await supabase
-    .from("sale_payments")
-    .select("*")
-    .eq("store_id", storeId)
-    .order("paid_at");
-  const paymentRows = paymentsResponse.error ? [] : (paymentsResponse.data ?? []);
   const customers = customerRows.map((row) => ({
     id: row.id,
     name: row.name,
     phone: row.phone,
     notes: row.notes,
   }));
-  const itemRows = itemsResponse.data ?? [];
   const sales = (salesResponse.data ?? []).map((row) => {
-    const item = itemRows.find((candidate) => candidate.sale_id === row.id);
+    const itemRows = (row.sale_items ?? []) as SaleItemRow[];
+    const items: SaleItem[] = itemRows.map((item) => ({
+      productId: item.product_id,
+      variantId: item.variant_id ?? null,
+      variantLabel: item.variant_label ?? null,
+      quantity: item.quantity,
+      unitPrice: Number(item.unit_price),
+      total: Number(item.total),
+    }));
+    const first = items[0];
     return {
       id: row.id,
-      productId: item?.product_id ?? "",
-      variantId: item?.variant_id ?? null,
-      variantLabel: item?.variant_label ?? null,
-      quantity: item?.quantity ?? 1,
+      items,
+      productId: first?.productId ?? "",
+      variantId: first?.variantId ?? null,
+      variantLabel: first?.variantLabel ?? null,
+      quantity: items.reduce((sum, item) => sum + item.quantity, 0) || 1,
       total: Number(row.total),
       payment: row.payment,
       date: row.date,
       customerId: row.customer_id ?? null,
       dueDate: row.due_date ?? null,
       amountPaid: Number(row.amount_paid ?? row.total),
-      payments: paymentRows
-        .filter((payment) => payment.sale_id === row.id)
-        .map((payment) => ({
-          id: payment.id,
-          amount: Number(payment.amount),
-          method: payment.method,
-          paidAt: payment.paid_at,
-        })),
+      payments: paymentsBySale.get(row.id) ?? [],
     };
   });
   const entries = (entriesResponse.data ?? []).map((row) => ({
@@ -512,6 +698,39 @@ async function loadUser(userId: string): Promise<{ user?: User; stores: Store[] 
   return { user: profileResponse.data, stores: storesWithUrls };
 }
 
+/** Cache de sessão + dados da loja ativa, para abrir sem esperar a rede. */
+async function readCachedSessionAndData(
+  userId: string,
+): Promise<{ session: SessionCache; data?: StoreData } | undefined> {
+  const session = await readSessionCache(userId);
+  if (!session) return undefined;
+  const data = session.activeStoreId ? await readStoreCache(session.activeStoreId) : undefined;
+  return { session, data };
+}
+
+/**
+ * Usuário provisório a partir da sessão de autenticação: permite entrar
+ * no app na hora (login/abertura) sem esperar perfil, lojas e dados —
+ * em dados móveis isso era a maior espera. O refresh em segundo plano
+ * substitui pelos dados reais assim que a rede responde.
+ */
+function provisionalUser(sessionUser: {
+  id: string;
+  email?: string;
+  user_metadata?: Record<string, unknown>;
+}): User {
+  const email = sessionUser.email ?? "";
+  const metadataName = sessionUser.user_metadata?.name;
+  return {
+    id: sessionUser.id,
+    email,
+    name:
+      typeof metadataName === "string" && metadataName.trim()
+        ? metadataName
+        : email.split("@")[0] || "Usuário",
+  };
+}
+
 export function AppProvider({ children }: Readonly<{ children: React.ReactNode }>) {
   const [currentUser, setCurrentUser] = useState<User>();
   const [stores, setStores] = useState<Store[]>([]);
@@ -539,6 +758,12 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
   // lista no meio do gesto e a rolagem parece travar/pular.
   const refreshStoreInFlight = useRef(new Map<string, Promise<void>>());
   const refreshStoreQueued = useRef(new Set<string>());
+  const lastStoreRefreshAt = useRef(new Map<string, number>());
+  const lastUserRefreshAt = useRef(0);
+  const storeDataRef = useRef<Record<string, StoreData>>({});
+  useEffect(() => {
+    storeDataRef.current = storeData;
+  }, [storeData]);
   const refreshStore = useCallback(async (storeId: string): Promise<void> => {
     const inFlight = refreshStoreInFlight.current.get(storeId);
     if (inFlight) {
@@ -547,6 +772,16 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
     }
     const run = (async () => {
       try {
+        // Sem dados em memória (abertura/login/troca de loja), mostra
+        // já a cópia local enquanto a rede responde em segundo plano.
+        if (!storeDataRef.current[storeId]) {
+          const cached = await readStoreCache(storeId);
+          if (cached) {
+            setStoreData((current) =>
+              current[storeId] ? current : { ...current, [storeId]: cached },
+            );
+          }
+        }
         // Se outra atualização foi pedida durante esta, roda mais uma vez
         // ao final para não perder a mudança mais recente.
         do {
@@ -554,6 +789,8 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
           const data = await loadStoreData(storeId);
           setStoreData((current) => ({ ...current, [storeId]: data }));
           setStoreDataError(undefined);
+          lastStoreRefreshAt.current.set(storeId, Date.now());
+          void writeStoreCache(storeId, data);
         } while (refreshStoreQueued.current.has(storeId));
       } catch (error) {
         // Nunca deixar as telas presas no skeleton: registra o erro e,
@@ -573,31 +810,54 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
     return run;
   }, []);
   const loadAndApplyUser = useCallback(
-    async (userId: string) => {
+    async (userId: string, awaitStoreData = false) => {
       const result = await loadUser(userId);
       setCurrentUser(result.user);
       setStores(result.stores);
-      const savedStore = await import("@react-native-async-storage/async-storage").then(
-        ({ default: storage }) => storage.getItem("vitrine-facil-active-store"),
-      );
+      const savedStore = await AsyncStorage.getItem("vitrine-facil-active-store");
       const nextStore =
         savedStore && result.stores.some((store) => store.id === savedStore)
           ? savedStore
           : result.stores[0]?.id;
       setActiveStoreId(nextStore);
-      if (nextStore) await refreshStore(nextStore);
+      lastUserRefreshAt.current = Date.now();
+      if (result.user) {
+        void writeSessionCache({
+          user: result.user,
+          stores: result.stores,
+          activeStoreId: nextStore,
+        });
+      }
+      if (nextStore) {
+        // Por padrão os dados da loja carregam em segundo plano (a tela
+        // já abriu com usuário provisório/cache); quem precisa esperar
+        // (pull-to-refresh) pede awaitStoreData.
+        if (awaitStoreData) await refreshStore(nextStore);
+        else void refreshStore(nextStore);
+      }
     },
     [refreshStore],
   );
   const refreshUserInFlight = useRef<Promise<void> | null>(null);
+  const refreshUserQueued = useRef(false);
   const refreshUser = useCallback(
-    async (userId: string): Promise<void> => {
-      if (refreshUserInFlight.current) return refreshUserInFlight.current;
+    async (userId: string, awaitStoreData = false): Promise<void> => {
+      if (refreshUserInFlight.current) {
+        // Pedido durante um refresh em andamento (ex.: cadastro acabou
+        // de criar a loja): roda mais uma vez ao final para não ficar
+        // com o resultado anterior à mudança.
+        refreshUserQueued.current = true;
+        return refreshUserInFlight.current;
+      }
       const run = (async () => {
         try {
-          await loadAndApplyUser(userId);
+          do {
+            refreshUserQueued.current = false;
+            await loadAndApplyUser(userId, awaitStoreData);
+          } while (refreshUserQueued.current);
         } finally {
           refreshUserInFlight.current = null;
+          refreshUserQueued.current = false;
         }
       })();
       refreshUserInFlight.current = run;
@@ -605,6 +865,34 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
     },
     [loadAndApplyUser],
   );
+  /** Refresh em segundo plano: falha vira aviso, nunca trava a tela. */
+  const refreshUserInBackground = useCallback(
+    (userId: string) => {
+      void refreshUser(userId).catch((error) => {
+        console.error("Falha ao atualizar usuário em segundo plano", error);
+        setStoreDataError(getOperationErrorMessage(error, "carregar os dados da loja"));
+      });
+    },
+    [refreshUser],
+  );
+  /**
+   * Coalescência de refreshes automáticos (realtime/AppState): eventos
+   * em rajada viram um único reload após ~1,5s de silêncio, em vez de
+   * recarregar tudo a cada mudança. Pull-to-refresh e mutações chamam
+   * refreshStore/refreshUser direto, sem debounce.
+   */
+  const scheduledRefreshTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const scheduleRefresh = useCallback((key: string, run: () => void) => {
+    const existing = scheduledRefreshTimers.current.get(key);
+    if (existing) clearTimeout(existing);
+    scheduledRefreshTimers.current.set(
+      key,
+      setTimeout(() => {
+        scheduledRefreshTimers.current.delete(key);
+        run();
+      }, 1500),
+    );
+  }, []);
   // Pull-to-refresh usa só o indicador da própria lista. O overlay
   // bloqueante aqui travava a tela (e a rolagem) até a rede responder.
   const currentUserId = currentUser?.id;
@@ -613,7 +901,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
     setIsRefreshing(true);
     try {
       if (currentUserId) {
-        await refreshUser(currentUserId);
+        await refreshUser(currentUserId, true);
       } else if (activeStoreId) {
         await refreshStore(activeStoreId);
       }
@@ -624,23 +912,46 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
     }
   }, [activeStoreId, currentUserId, refreshStore, refreshUser]);
 
+  /** Aplica sessão/lojas/dados do cache local (abertura instantânea). */
+  const applyCachedSession = useCallback((cached: { session: SessionCache; data?: StoreData }) => {
+    setCurrentUser(cached.session.user);
+    setStores(cached.session.stores);
+    const storeId = cached.session.activeStoreId;
+    if (!storeId) return;
+    setActiveStoreId(storeId);
+    if (cached.data) {
+      const cachedData = cached.data;
+      setStoreData((current) =>
+        current[storeId] ? current : { ...current, [storeId]: cachedData },
+      );
+    }
+  }, []);
+
   useEffect(() => {
     let mounted = true;
     const initialize = async () => {
       try {
         const [{ data: sessionData }, theme] = await Promise.all([
           supabase.auth.getSession(),
-          import("@react-native-async-storage/async-storage").then(({ default: storage }) =>
-            storage.getItem("vitrine-facil-theme"),
-          ),
+          AsyncStorage.getItem("vitrine-facil-theme"),
         ]);
-        if (sessionData.session && mounted) await refreshUser(sessionData.session.user.id);
         if (mounted) setIsDark(theme === "dark");
+        if (sessionData.session && mounted) {
+          // Abre já com usuário provisório + cache local; perfil, lojas
+          // e dados atualizam em segundo plano (rede lenta não segura
+          // a abertura nem pisca a tela de login).
+          const sessionUser = sessionData.session.user;
+          setCurrentUser(provisionalUser(sessionUser));
+          const cached = await readCachedSessionAndData(sessionUser.id);
+          if (cached && mounted) applyCachedSession(cached);
+          if (mounted) setIsReady(true);
+          refreshUserInBackground(sessionUser.id);
+          return;
+        }
       } catch (error) {
         console.error("Falha ao inicializar o Supabase", error);
-      } finally {
-        if (mounted) setIsReady(true);
       }
+      if (mounted) setIsReady(true);
     };
     void initialize();
     const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
@@ -650,32 +961,42 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         setStores([]);
         setStoreData({});
         setActiveStoreId(undefined);
-        void import("@react-native-async-storage/async-storage").then(({ default: storage }) =>
-          storage.removeItem("vitrine-facil-active-store"),
-        );
+        void AsyncStorage.removeItem("vitrine-facil-active-store");
+        void clearLocalCaches();
         return;
       }
-      void refreshUser(session.user.id);
+      // TOKEN_REFRESHED/INITIAL_SESSION não mudam dados do app: sem
+      // reload. Login/cadastro entram na hora e atualizam atrás.
+      if (event === "SIGNED_IN" || event === "USER_UPDATED") {
+        setCurrentUser((current) =>
+          current?.id === session.user.id ? current : provisionalUser(session.user),
+        );
+        refreshUserInBackground(session.user.id);
+      }
     });
     return () => {
       mounted = false;
       listener.subscription.unsubscribe();
     };
-  }, [refreshUser]);
+  }, [refreshUserInBackground, applyCachedSession]);
 
   useEffect(() => {
     if (!currentUser?.id) return;
-    const refresh = () => void refreshUser(currentUser.id);
+    const userId = currentUser.id;
     const appStateSubscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") refresh();
+      if (state !== "active") return;
+      // Voltou ao app logo depois de um refresh: não recarrega tudo.
+      if (Date.now() - lastUserRefreshAt.current < 15_000) return;
+      scheduleRefresh("user", () => refreshUserInBackground(userId));
     });
-    const channel = supabase.channel(`store-data-${currentUser.id}`);
+    const channel = supabase.channel(`store-data-${userId}`);
     channel.on(
       "postgres_changes",
-      { event: "*", schema: "public", table: "stores", filter: `owner_id=eq.${currentUser.id}` },
-      refresh,
+      { event: "*", schema: "public", table: "stores", filter: `owner_id=eq.${userId}` },
+      () => scheduleRefresh("user", () => refreshUserInBackground(userId)),
     );
     if (activeStoreId) {
+      const storeId = activeStoreId;
       [
         "products",
         "product_variants",
@@ -687,14 +1008,12 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       ].forEach((table) => {
         channel.on(
           "postgres_changes",
-          { event: "*", schema: "public", table, filter: `store_id=eq.${activeStoreId}` },
-          () => void refreshStore(activeStoreId),
+          { event: "*", schema: "public", table, filter: `store_id=eq.${storeId}` },
+          () => scheduleRefresh(`store:${storeId}`, () => void refreshStore(storeId)),
         );
       });
-      channel.on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "sale_items" },
-        () => void refreshStore(activeStoreId),
+      channel.on("postgres_changes", { event: "*", schema: "public", table: "sale_items" }, () =>
+        scheduleRefresh(`store:${storeId}`, () => void refreshStore(storeId)),
       );
     }
     channel.subscribe();
@@ -702,7 +1021,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       appStateSubscription.remove();
       void supabase.removeChannel(channel);
     };
-  }, [currentUser?.id, activeStoreId, refreshStore, refreshUser]);
+  }, [currentUser?.id, activeStoreId, refreshStore, refreshUserInBackground, scheduleRefresh]);
 
   const activeData = storeData[activeStoreId ?? ""] ?? emptyData;
   const isStoreDataReady = !activeStoreId || Boolean(storeData[activeStoreId]);
@@ -724,9 +1043,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       toggleTheme: () =>
         setIsDark((dark) => {
           const next = !dark;
-          void import("@react-native-async-storage/async-storage").then(({ default: storage }) =>
-            storage.setItem("vitrine-facil-theme", next ? "dark" : "light"),
-          );
+          void AsyncStorage.setItem("vitrine-facil-theme", next ? "dark" : "light");
           return next;
         }),
       refreshCurrentUser: () =>
@@ -808,7 +1125,13 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
               ok: false,
               message: getAuthErrorMessage(error, "Não foi possível entrar. Confira seus dados."),
             };
-          await refreshUser(data.user.id);
+          // Entra no app imediatamente com usuário provisório (+ cache
+          // local, se houver); perfil/lojas/dados carregam atrás. Em
+          // dados móveis, esperar tudo aqui fazia o login "travar".
+          setCurrentUser(provisionalUser(data.user));
+          const cached = await readCachedSessionAndData(data.user.id);
+          if (cached) applyCachedSession(cached);
+          refreshUserInBackground(data.user.id);
           return { ok: true };
         }),
       resetPassword: (email) =>
@@ -832,6 +1155,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         withProcessing("Saindo da conta...", async () => {
           const { error } = await supabase.auth.signOut();
           if (error) throw error;
+          await clearLocalCaches();
         }),
       addStore: (name, logoUri) =>
         withProcessing("Cadastrando loja...", async () => {
@@ -843,20 +1167,17 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
           if (logoUri) await attachStoreLogo(currentUser.id, storeId, logoUri);
           await refreshUser(currentUser.id);
           setActiveStoreId(storeId);
-          await import("@react-native-async-storage/async-storage").then(({ default: storage }) =>
-            storage.setItem("vitrine-facil-active-store", storeId),
-          );
-          await refreshStore(storeId);
+          await AsyncStorage.setItem("vitrine-facil-active-store", storeId);
+          void refreshStore(storeId);
         }),
-      switchStore: (storeId) =>
-        withProcessing("Trocando de loja...", async () => {
-          if (!stores.some((store) => store.id === storeId)) return;
-          setActiveStoreId(storeId);
-          await import("@react-native-async-storage/async-storage").then(({ default: storage }) =>
-            storage.setItem("vitrine-facil-active-store", storeId),
-          );
-          await refreshStore(storeId);
-        }),
+      switchStore: async (storeId) => {
+        if (!stores.some((store) => store.id === storeId)) return;
+        setActiveStoreId(storeId);
+        await AsyncStorage.setItem("vitrine-facil-active-store", storeId);
+        // refreshStore hidrata do cache na hora e atualiza em segundo
+        // plano; trocar de loja não fica preso esperando a rede.
+        void refreshStore(storeId);
+      },
       addProduct: (product) =>
         withProcessing("Salvando produto...", async () => {
           if (!activeStoreId) return undefined;
@@ -991,14 +1312,16 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       addSale: (sale) =>
         withProcessing("Salvando venda...", async () => {
           if (!activeStoreId || !currentUser) return;
-          const { error } = await supabase.rpc("create_sale", {
+          const { error } = await supabase.rpc("create_sale_items", {
             p_store_id: activeStoreId,
-            p_product_id: sale.productId,
-            p_quantity: sale.quantity,
-            p_total: sale.total,
+            p_items: sale.items.map((item) => ({
+              product_id: item.productId,
+              variant_id: item.variantId ?? null,
+              quantity: item.quantity,
+              unit_price: item.unitPrice,
+            })),
             p_payment: sale.payment,
             p_client_request_id: sale.clientRequestId ?? createRequestId(),
-            p_variant_id: sale.variantId ?? null,
             p_customer_id: sale.customerId ?? null,
             p_due_date: sale.dueDate ?? null,
           });
@@ -1008,13 +1331,15 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       updateSale: (saleId, sale) =>
         withProcessing("Atualizando venda...", async () => {
           if (!activeStoreId) return;
-          const { error } = await supabase.rpc("update_sale", {
+          const { error } = await supabase.rpc("update_sale_items", {
             p_sale_id: saleId,
-            p_product_id: sale.productId,
-            p_quantity: sale.quantity,
-            p_total: sale.total,
+            p_items: sale.items.map((item) => ({
+              product_id: item.productId,
+              variant_id: item.variantId ?? null,
+              quantity: item.quantity,
+              unit_price: item.unitPrice,
+            })),
             p_payment: sale.payment,
-            p_variant_id: sale.variantId ?? null,
             p_customer_id: sale.customerId ?? null,
             p_due_date: sale.dueDate ?? null,
           });
@@ -1113,6 +1438,8 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       refreshCurrentStore,
       refreshStore,
       refreshUser,
+      refreshUserInBackground,
+      applyCachedSession,
       withProcessing,
     ],
   );

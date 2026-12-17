@@ -5,6 +5,8 @@ type CustomerSale = {
   productId: string;
   quantity: number;
   total: number;
+  /** Itens da venda (venda com vários produtos); ausente = item único legado. */
+  items?: { productId: string; quantity: number }[];
 };
 
 type CustomerProduct = { id: string; category: string };
@@ -40,9 +42,14 @@ export function customerStats(
   const categoryByProduct = new Map(products.map((product) => [product.id, product.category]));
   const unitsByCategory = new Map<string, number>();
   for (const sale of own) {
-    const category = categoryByProduct.get(sale.productId);
-    if (category) {
-      unitsByCategory.set(category, (unitsByCategory.get(category) ?? 0) + sale.quantity);
+    const items = sale.items?.length
+      ? sale.items
+      : [{ productId: sale.productId, quantity: sale.quantity }];
+    for (const item of items) {
+      const category = categoryByProduct.get(item.productId);
+      if (category) {
+        unitsByCategory.set(category, (unitsByCategory.get(category) ?? 0) + item.quantity);
+      }
     }
   }
   let topCategory: string | undefined;

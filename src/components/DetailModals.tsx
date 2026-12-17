@@ -24,6 +24,7 @@ import {
 } from "../lib/receivables";
 import { errorMessage, notifyError, notifySuccess } from "../lib/toast";
 import { customerStats, formatPhoneInput } from "../lib/customers";
+import { saleItemsSummary } from "../lib/saleCart";
 import { Chip } from "./Chip";
 import { Field } from "./Field";
 import { formatDateBR } from "./DateField";
@@ -567,7 +568,10 @@ function FiadoSection({
 
 type SaleDetailProps = {
   sale?: Sale;
+  /** Primeiro produto da venda (foto de capa do detalhe). */
   product?: Product;
+  /** Catálogo para nomear todos os itens da venda. */
+  products?: Product[];
   customer?: Customer;
   isDark: boolean;
   onClose: () => void;
@@ -581,6 +585,7 @@ const PAYMENT_METHODS = ["Pix", "Dinheiro", "Cartão"];
 export function SaleDetailModal({
   sale,
   product,
+  products,
   customer,
   isDark,
   onClose,
@@ -593,7 +598,9 @@ export function SaleDetailModal({
   const [scrollToEndSignal, setScrollToEndSignal] = useState(0);
   if (!sale) return null;
   const productName = product?.name ?? "Produto removido";
-  const unitPrice = sale.quantity > 0 ? sale.total / sale.quantity : sale.total;
+  const itemName = (productId: string) =>
+    products?.find((item) => item.id === productId)?.name ??
+    (productId === product?.id ? productName : "Produto removido");
   const date = new Date(sale.date);
   const fiado = isFiado(sale);
 
@@ -633,25 +640,42 @@ export function SaleDetailModal({
         />
         <View className="flex-1">
           <Text className="text-xl font-bold" style={{ color: colors.text }}>
-            {productName}
+            {saleItemsSummary(productName, sale.items.length)}
           </Text>
           <Text className="mt-1 text-base" style={{ color: colors.muted }}>
-            {product ? product.category : "Produto não está mais no catálogo"}
-            {sale.variantLabel ? ` · Tam. ${sale.variantLabel}` : ""}
+            {sale.quantity} un. no total
           </Text>
         </View>
       </View>
+      <Text className="mb-2 text-base font-bold" style={{ color: colors.text }}>
+        Itens da venda
+      </Text>
+      {sale.items.map((item, index) => (
+        <View
+          key={`${item.productId}:${item.variantId ?? ""}:${index}`}
+          className="flex-row items-center justify-between gap-4 border-b py-3"
+          style={{ borderColor: colors.border }}
+        >
+          <View className="flex-1">
+            <Text className="text-base font-semibold" style={{ color: colors.text }}>
+              {itemName(item.productId)}
+              {item.variantLabel ? ` · Tam. ${item.variantLabel}` : ""}
+            </Text>
+            <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
+              {item.quantity} un. × {money(item.unitPrice)}
+            </Text>
+          </View>
+          <Text className="text-base font-bold" style={{ color: colors.text }}>
+            {money(item.total)}
+          </Text>
+        </View>
+      ))}
       <InfoRow label="Data" value={date.toLocaleDateString("pt-BR")} isDark={isDark} />
       <InfoRow
         label="Hora"
         value={date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
         isDark={isDark}
       />
-      {sale.variantLabel ? (
-        <InfoRow label="Tamanho vendido" value={sale.variantLabel} isDark={isDark} />
-      ) : null}
-      <InfoRow label="Quantidade" value={`${sale.quantity} un.`} isDark={isDark} />
-      <InfoRow label="Preço unitário" value={money(unitPrice)} isDark={isDark} />
       <InfoRow label="Forma de pagamento" value={sale.payment} isDark={isDark} />
       <InfoRow label="Total da venda" value={money(sale.total)} isDark={isDark} strong />
       <InfoRow label="Cliente" value={customer ? customer.name : "Sem cliente"} isDark={isDark} />
@@ -715,8 +739,12 @@ export function CustomerDetailModal({
   const ownSales = sales
     .filter((sale) => sale.customerId === customer.id)
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  const productName = (sale: Sale) =>
-    products.find((product) => product.id === sale.productId)?.name ?? "Produto removido";
+  const productName = (sale: Sale) => {
+    const firstName =
+      products.find((product) => product.id === sale.items[0]?.productId)?.name ??
+      "Produto removido";
+    return saleItemsSummary(firstName, sale.items.length);
+  };
 
   return (
     <DetailShell
@@ -779,7 +807,7 @@ export function CustomerDetailModal({
             <View className="flex-1">
               <Text className="text-base font-semibold" style={{ color: colors.text }}>
                 {productName(sale)}
-                {sale.variantLabel ? ` · Tam. ${sale.variantLabel}` : ""}
+                {sale.items.length === 1 && sale.variantLabel ? ` · Tam. ${sale.variantLabel}` : ""}
               </Text>
               <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
                 {new Date(sale.date).toLocaleDateString("pt-BR")} · {sale.payment}

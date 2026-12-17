@@ -17,6 +17,7 @@ import {
   Minus,
   Plus,
   Search,
+  Trash2,
   TriangleAlert,
   UserRound,
   X,
@@ -29,8 +30,18 @@ import { CustomerPickerModal } from "./CustomerPickerModal";
 import { ListPaginationFooter } from "./ListPaginationFooter";
 import { useIncrementalList } from "./useIncrementalList";
 import { createRequestId } from "../lib/id";
+import {
+  addCartItem,
+  cartAvailableToAdd,
+  cartItemMaxQuantity,
+  cartQuantity,
+  cartTotal,
+  changeCartItemVariant,
+  setCartItemQuantity,
+  type CartItem,
+} from "../lib/saleCart";
 import { errorMessage, notifyError, notifySuccess, notifyWarning } from "../lib/toast";
-import { Product, ProductVariant, Sale, useApp } from "../store/AppStore";
+import { Product, Sale, useApp } from "../store/AppStore";
 import { getThemeColors } from "../theme";
 
 const PAYMENT_METHODS = ["Pix", "Dinheiro", "Cartão", "Fiado"];
@@ -42,79 +53,39 @@ function toISODate(date: Date): string {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
-function pickVariant(
-  product: Product | undefined,
-  variantId: string | undefined,
-  editingSale: Sale | null,
-): ProductVariant | undefined {
-  if (!product) return undefined;
-  return (
-    product.variants.find((variant) => variant.id === variantId) ??
-    product.variants.find(
-      (variant) => variant.stock > 0 || editingSale?.variantId === variant.id,
-    ) ??
-    product.variants[0]
-  );
+/** Estoque devolvido pela venda em edição, por produto+tamanho. */
+function restoredStockMap(editingSale: Sale | null): Map<string, number> {
+  const map = new Map<string, number>();
+  editingSale?.items.forEach((item) => {
+    const key = `${item.productId}:${item.variantId ?? ""}`;
+    map.set(key, (map.get(key) ?? 0) + item.quantity);
+  });
+  return map;
 }
 
-function computeAvailableStock(
-  product: Product | undefined,
-  selectedVariant: ProductVariant | undefined,
-  editingSale: Sale | null,
+function restoredFor(
+  restored: Map<string, number>,
+  productId: string,
+  variantId?: string | null,
 ): number {
-  if (selectedVariant) {
-    const restored = editingSale?.variantId === selectedVariant.id ? editingSale.quantity : 0;
-    return selectedVariant.stock + restored;
-  }
-  if (!product) return 0;
-  const restored = editingSale?.productId === product.id ? editingSale.quantity : 0;
-  return product.stock + restored;
+  return restored.get(`${productId}:${variantId ?? ""}`) ?? 0;
 }
 
-function saveWarning(params: {
-  customerId?: string;
-  isFiadoPayment: boolean;
-  dueDate: Date | null;
-  hasVariants: boolean;
-  hasVariant: boolean;
-}): string {
-  if (!params.customerId) return "Selecione o cliente da venda.";
-  if (params.isFiadoPayment && !params.dueDate) return "Informe a data de vencimento do fiado.";
-  if (params.hasVariants && !params.hasVariant) return "Selecione o tamanho vendido.";
-  return "Selecione um produto com estoque e confira a quantidade.";
-}
-
-function canSaveSale(params: {
-  hasProduct: boolean;
-  customerId?: string;
-  isFiadoPayment: boolean;
-  dueDate: Date | null;
-  hasVariants: boolean;
-  hasVariant: boolean;
-  quantity: number;
-  availableStock: number;
-  total: number;
-}): boolean {
-  return (
-    params.hasProduct &&
-    Boolean(params.customerId) &&
-    (!params.isFiadoPayment || Boolean(params.dueDate)) &&
-    (!params.hasVariants || params.hasVariant) &&
-    params.quantity >= 1 &&
-    params.quantity <= params.availableStock &&
-    params.total > 0
-  );
+/** Estoque atual do tamanho escolhido (ou do produto sem tamanhos). */
+function baseStock(product: Product, variantId?: string | null): number {
+  if (product.variants.length === 0) return product.stock;
+  return product.variants.find((variant) => variant.id === variantId)?.stock ?? 0;
 }
 
 function SaleProductRow({
   item,
-  selected,
+  inCartQuantity,
   isOut,
   isDark,
   onSelect,
 }: Readonly<{
   item: Product;
-  selected: boolean;
+  inCartQuantity: number;
   isOut: boolean;
   isDark: boolean;
   onSelect: () => void;
@@ -128,18 +99,20 @@ function SaleProductRow({
   let stockColor: string = colors.success;
   if (isOut) stockColor = colors.danger;
   else if (isLow) stockColor = colors.warning;
+  const outLabel = isOut ? ", esgotado" : "";
+  const cartLabel = inCartQuantity > 0 ? ", " + inCartQuantity + " já no carrinho" : "";
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${item.name}, ${money(item.price)}, ${item.stock} disponíveis${isOut ? ", esgotado" : ""}`}
-      accessibilityState={{ selected, disabled: isOut }}
+      accessibilityLabel={`Adicionar ${item.name} à venda, ${money(item.price)}, ${item.stock} disponíveis${outLabel}${cartLabel}`}
+      accessibilityState={{ disabled: isOut }}
       disabled={isOut}
       onPress={onSelect}
       android_ripple={{ color: colors.selectedSurface }}
       className="mb-2 min-h-[64px] rounded-2xl border-2 p-3"
       style={{
-        backgroundColor: selected ? colors.selectedSurface : colors.surface,
-        borderColor: selected ? colors.primaryText : colors.border,
+        backgroundColor: inCartQuantity > 0 ? colors.selectedSurface : colors.surface,
+        borderColor: inCartQuantity > 0 ? colors.primaryText : colors.border,
         // Esgotado só levemente atenuado, para não derrubar o contraste.
         opacity: isOut ? 0.8 : 1,
       }}
@@ -151,11 +124,16 @@ function SaleProductRow({
             <Text className="shrink text-base font-semibold" style={{ color: colors.text }}>
               {item.name}
             </Text>
-            {selected && <Check color={colors.primaryText} size={18} />}
+            {inCartQuantity > 0 && <Check color={colors.primaryText} size={18} />}
           </View>
           <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
             {details}
           </Text>
+          {inCartQuantity > 0 ? (
+            <Text className="mt-1 text-sm font-semibold" style={{ color: colors.primaryText }}>
+              No carrinho: {inCartQuantity} un. — toque para adicionar mais
+            </Text>
+          ) : null}
         </View>
         <View className="items-end">
           <Text className="text-base font-bold" style={{ color: colors.primaryText }}>
@@ -175,47 +153,142 @@ function SaleProductRow({
   );
 }
 
+type CartItemRowProps = {
+  item: CartItem;
+  product?: Product;
+  maxQuantity: number;
+  restored: Map<string, number>;
+  cart: CartItem[];
+  isDark: boolean;
+  onChangeVariant: (variantId: string, variantLabel: string, maxQuantity: number) => void;
+  onChangeQuantity: (quantity: number) => void;
+  onRemove: () => void;
+};
+
+/** Um item do carrinho: nome, tamanho, quantidade, preço e remover. */
+function CartItemRow(props: Readonly<CartItemRowProps>) {
+  const colors = getThemeColors(props.isDark);
+  const { item, product, maxQuantity } = props;
+  const productName = product?.name ?? "Produto removido";
+  return (
+    <View
+      className="mb-2 rounded-2xl border p-3"
+      style={{ borderColor: colors.border, backgroundColor: colors.surface }}
+    >
+      <View className="flex-row items-start justify-between gap-3">
+        <View className="flex-1">
+          <Text className="text-base font-semibold" style={{ color: colors.text }}>
+            {productName}
+          </Text>
+          <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
+            {money(item.unitPrice)} cada · subtotal {money(item.unitPrice * item.quantity)}
+          </Text>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Remover ${productName} da venda`}
+          onPress={props.onRemove}
+          className="min-h-[48px] min-w-[48px] items-center justify-center rounded-full border"
+          style={{ borderColor: colors.inputBorder, backgroundColor: colors.surface }}
+        >
+          <Trash2 color={colors.danger} size={20} />
+        </Pressable>
+      </View>
+      {product && product.variants.length > 0 ? (
+        <ScrollView
+          horizontal
+          nestedScrollEnabled
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingVertical: 8 }}
+        >
+          {product.variants.map((variant) => {
+            // Estoque total do tamanho (atual + devolvido da edição):
+            // é o teto do item ao trocar para este tamanho, já contando
+            // a fusão com outro item igual do carrinho.
+            const variantTotal =
+              variant.stock + restoredFor(props.restored, product.id, variant.id);
+            return (
+              <Chip
+                key={variant.id}
+                label={`${variant.label} (${variantTotal})`}
+                selected={item.variantId === variant.id}
+                onPress={() => props.onChangeVariant(variant.id, variant.label, variantTotal)}
+              />
+            );
+          })}
+        </ScrollView>
+      ) : null}
+      <View className="mt-1 flex-row items-center gap-2">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Diminuir quantidade de ${productName}`}
+          accessibilityState={{ disabled: item.quantity <= 1 }}
+          disabled={item.quantity <= 1}
+          onPress={() => props.onChangeQuantity(item.quantity - 1)}
+          className="min-h-[48px] min-w-[48px] items-center justify-center rounded-full border"
+          style={{
+            borderColor: colors.inputBorder,
+            backgroundColor: colors.surface,
+            opacity: item.quantity <= 1 ? 0.6 : 1,
+          }}
+        >
+          <Minus color={colors.text} size={20} />
+        </Pressable>
+        <Text
+          accessibilityLabel={`Quantidade de ${productName}: ${item.quantity}`}
+          className="min-w-[40px] text-center text-lg font-bold"
+          style={{ color: colors.text }}
+        >
+          {item.quantity}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Aumentar quantidade de ${productName}`}
+          accessibilityState={{ disabled: item.quantity >= maxQuantity }}
+          disabled={item.quantity >= maxQuantity}
+          onPress={() => props.onChangeQuantity(item.quantity + 1)}
+          className="min-h-[48px] min-w-[48px] items-center justify-center rounded-full border"
+          style={{
+            borderColor: colors.inputBorder,
+            backgroundColor: colors.surface,
+            opacity: item.quantity >= maxQuantity ? 0.6 : 1,
+          }}
+        >
+          <Plus color={colors.text} size={20} />
+        </Pressable>
+        <Text className="ml-2 flex-1 text-base" style={{ color: colors.muted }}>
+          {maxQuantity} disponíveis
+        </Text>
+        <Text className="text-base font-bold" style={{ color: colors.primaryText }}>
+          {money(item.unitPrice * item.quantity)}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 type SaleFormFieldsProps = {
   productList: ReturnType<typeof useIncrementalList<Product>>;
-  product?: Product;
-  editingSale: Sale | null;
-  selectedVariant?: ProductVariant;
-  quantity: number;
-  availableStock: number;
+  cart: CartItem[];
+  productsById: Map<string, Product>;
+  restored: Map<string, number>;
   customerName?: string;
   payment: string;
   dueDate: Date | null;
   isDark: boolean;
-  onSelectVariant: (variantId: string) => void;
-  onChangeQuantity: (quantity: number) => void;
+  onChangeCart: (cart: CartItem[]) => void;
   onPickCustomer: () => void;
   onChangePayment: (method: string) => void;
   onChangeDueDate: (date: Date | null) => void;
 };
 
-/** Campos abaixo da lista de produtos: tamanho, quantidade, cliente, pagamento. */
+/** Campos abaixo da lista: itens do carrinho, cliente e pagamento. */
 function SaleFormFields(props: Readonly<SaleFormFieldsProps>) {
   const colors = getThemeColors(props.isDark);
-  const {
-    productList,
-    product,
-    editingSale,
-    selectedVariant,
-    quantity,
-    availableStock,
-    customerName,
-    payment,
-    dueDate,
-    isDark,
-  } = props;
-  const hasVariants = (product?.variants.length ?? 0) > 0;
+  const { productList, cart, productsById, restored, customerName, payment, dueDate, isDark } =
+    props;
   const isFiadoPayment = payment === "Fiado";
-  const setVariantId = props.onSelectVariant;
-  const setQuantity = props.onChangeQuantity;
-  const selectedCustomer = customerName ? { name: customerName } : undefined;
-  const setCustomerPickerOpen = (_open: boolean) => props.onPickCustomer();
-  const changePayment = props.onChangePayment;
-  const setDueDate = props.onChangeDueDate;
   return (
     <View>
       <ListPaginationFooter
@@ -226,92 +299,56 @@ function SaleFormFields(props: Readonly<SaleFormFieldsProps>) {
         onLoadMore={productList.loadMore}
         itemLabel="produtos"
       />
-      {hasVariants && product ? (
-        <>
-          <Text className="mb-1 mt-4 text-base font-semibold" style={{ color: colors.text }}>
-            Tamanho
-          </Text>
-          <ScrollView
-            horizontal
-            nestedScrollEnabled
-            showsHorizontalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ paddingVertical: 8 }}
-          >
-            {product.variants.map((variant) => {
-              const variantAvailable =
-                variant.stock + (editingSale?.variantId === variant.id ? editingSale.quantity : 0);
-              return (
-                <Chip
-                  key={variant.id}
-                  label={`${variant.label} (${variantAvailable})`}
-                  selected={selectedVariant?.id === variant.id}
-                  onPress={() => {
-                    setVariantId(variant.id);
-                    setQuantity(1);
-                  }}
-                />
-              );
-            })}
-          </ScrollView>
-        </>
-      ) : null}
-      <Text className="mb-1 mt-4 text-base font-semibold" style={{ color: colors.text }}>
-        Quantidade
+      <Text className="mb-2 mt-4 text-base font-semibold" style={{ color: colors.text }}>
+        Itens da venda
       </Text>
-      <View className="flex-row items-center gap-2">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Diminuir quantidade"
-          accessibilityState={{ disabled: quantity <= 1 }}
-          disabled={quantity <= 1}
-          onPress={() => setQuantity(Math.max(1, quantity - 1))}
-          className="min-h-[48px] min-w-[48px] items-center justify-center rounded-full border"
-          style={{
-            borderColor: colors.inputBorder,
-            backgroundColor: colors.surface,
-            opacity: quantity <= 1 ? 0.6 : 1,
-          }}
-        >
-          <Minus color={colors.text} size={20} />
-        </Pressable>
-        <Text
-          accessibilityLabel={`Quantidade: ${quantity}`}
-          className="min-w-[40px] text-center text-lg font-bold"
-          style={{ color: colors.text }}
-        >
-          {quantity}
+      {cart.length === 0 ? (
+        <Text className="text-base" style={{ color: colors.muted }}>
+          Nenhum produto ainda. Toque nos produtos acima para adicionar à venda — pode ser mais de
+          um.
         </Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Aumentar quantidade"
-          accessibilityState={{ disabled: quantity >= availableStock }}
-          disabled={quantity >= availableStock}
-          onPress={() => setQuantity(Math.min(availableStock, quantity + 1))}
-          className="min-h-[48px] min-w-[48px] items-center justify-center rounded-full border"
-          style={{
-            borderColor: colors.inputBorder,
-            backgroundColor: colors.surface,
-            opacity: quantity >= availableStock ? 0.6 : 1,
-          }}
-        >
-          <Plus color={colors.text} size={20} />
-        </Pressable>
-        <Text className="ml-2 text-base" style={{ color: colors.muted }}>
-          {availableStock} disponíveis
-        </Text>
-      </View>
+      ) : (
+        cart.map((item, index) => {
+          const product = productsById.get(item.productId);
+          const maxQuantity = product
+            ? cartItemMaxQuantity({
+                baseStock: baseStock(product, item.variantId),
+                restoredStock: restoredFor(restored, item.productId, item.variantId),
+                items: cart,
+                index,
+              })
+            : item.quantity;
+          return (
+            <CartItemRow
+              key={`${item.productId}:${item.variantId ?? ""}`}
+              item={item}
+              product={product}
+              maxQuantity={maxQuantity}
+              restored={restored}
+              cart={cart}
+              isDark={isDark}
+              onChangeVariant={(variantId, variantLabel, max) =>
+                props.onChangeCart(changeCartItemVariant(cart, index, variantId, variantLabel, max))
+              }
+              onChangeQuantity={(quantity) =>
+                props.onChangeCart(setCartItemQuantity(cart, index, quantity, maxQuantity))
+              }
+              onRemove={() => props.onChangeCart(cart.filter((_, i) => i !== index))}
+            />
+          );
+        })
+      )}
       <Text className="mb-1 mt-5 text-base font-semibold" style={{ color: colors.text }}>
         Cliente
       </Text>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={
-          selectedCustomer
-            ? `Cliente da venda: ${selectedCustomer.name}. Toque para trocar.`
+          customerName
+            ? `Cliente da venda: ${customerName}. Toque para trocar.`
             : "Selecionar o cliente da venda (obrigatório)"
         }
-        onPress={() => setCustomerPickerOpen(true)}
+        onPress={props.onPickCustomer}
         android_ripple={{ color: colors.selectedSurface }}
         className="min-h-[56px] flex-row items-center gap-2 rounded-3xl border px-4 py-3"
         style={{ backgroundColor: colors.surface, borderColor: colors.inputBorder }}
@@ -319,9 +356,9 @@ function SaleFormFields(props: Readonly<SaleFormFieldsProps>) {
         <UserRound color={colors.primaryText} size={20} />
         <Text
           className="flex-1 text-base"
-          style={{ color: selectedCustomer ? colors.text : colors.placeholder }}
+          style={{ color: customerName ? colors.text : colors.placeholder }}
         >
-          {selectedCustomer?.name ?? "Selecionar cliente (obrigatório)"}
+          {customerName ?? "Selecionar cliente (obrigatório)"}
         </Text>
         <ChevronRight color={colors.muted} size={20} />
       </Pressable>
@@ -334,7 +371,7 @@ function SaleFormFields(props: Readonly<SaleFormFieldsProps>) {
             key={method}
             label={method}
             selected={payment === method}
-            onPress={() => changePayment(method)}
+            onPress={() => props.onChangePayment(method)}
           />
         ))}
       </View>
@@ -343,7 +380,7 @@ function SaleFormFields(props: Readonly<SaleFormFieldsProps>) {
           <DateField
             label="Vencimento do fiado"
             value={dueDate}
-            onChange={setDueDate}
+            onChange={props.onChangeDueDate}
             placeholder="Selecionar vencimento"
           />
         </View>
@@ -368,12 +405,10 @@ function SaleFormHeader({
   onChangeCategory: (category: string) => void;
 }>) {
   const colors = getThemeColors(isDark);
-  const setQuery = onChangeQuery;
-  const setCategory = onChangeCategory;
   return (
     <>
       <Text className="mb-3 text-base" style={{ color: colors.muted }}>
-        Pesquise e toque em um produto para vender
+        Toque nos produtos para adicionar à venda (pode ser mais de um)
       </Text>
       <View
         className="mb-3 min-h-[56px] flex-row items-center rounded-3xl border px-4"
@@ -382,7 +417,7 @@ function SaleFormHeader({
         <Search color={colors.muted} size={20} />
         <TextInput
           value={query}
-          onChangeText={setQuery}
+          onChangeText={onChangeQuery}
           placeholder="Buscar por nome, categoria, cor..."
           placeholderTextColor={colors.placeholder}
           accessibilityLabel="Buscar produtos para vender"
@@ -394,7 +429,7 @@ function SaleFormHeader({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Limpar busca"
-            onPress={() => setQuery("")}
+            onPress={() => onChangeQuery("")}
             className="min-h-[44px] justify-center px-2"
           >
             <Text className="text-base font-semibold" style={{ color: colors.primaryText }}>
@@ -416,7 +451,7 @@ function SaleFormHeader({
             key={item}
             label={item}
             selected={category === item}
-            onPress={() => setCategory(item)}
+            onPress={() => onChangeCategory(item)}
           />
         ))}
       </ScrollView>
@@ -444,8 +479,8 @@ function saleSuccessMessage(params: {
 }
 
 function SaleFormFooterBar({
-  productName,
-  variantLabel,
+  itemCount,
+  unitCount,
   total,
   editing,
   canSave,
@@ -454,8 +489,8 @@ function SaleFormFooterBar({
   onConfirm,
   onCancel,
 }: Readonly<{
-  productName?: string;
-  variantLabel?: string | null;
+  itemCount: number;
+  unitCount: number;
   total: number;
   editing: boolean;
   canSave: boolean;
@@ -466,6 +501,9 @@ function SaleFormFooterBar({
 }>) {
   const colors = getThemeColors(isDark);
   const insets = useSafeAreaInsets();
+  const itemWord = itemCount === 1 ? "item" : "itens";
+  const summary =
+    itemCount === 0 ? "Nenhum item na venda" : `${itemCount} ${itemWord} · ${unitCount} un.`;
   return (
     <View
       className="border-t px-5 pt-4"
@@ -481,10 +519,7 @@ function SaleFormFooterBar({
           className="flex-1 text-base font-semibold"
           style={{ color: colors.text }}
         >
-          {productName ?? "Selecione um produto"}
-          {variantLabel ? (
-            <Text style={{ color: colors.muted }}> · Tam. {variantLabel}</Text>
-          ) : null}
+          {summary}
         </Text>
         <Text
           accessibilityLabel={`Total da venda: ${money(total)}`}
@@ -507,25 +542,16 @@ function SaleFormFooterBar({
   );
 }
 
-function initialFormValues(editingSale: Sale | null) {
-  if (!editingSale) {
-    return {
-      productId: "",
-      variantId: undefined as string | undefined,
-      quantity: 1,
-      payment: "Pix",
-      customerId: undefined as string | undefined,
-      dueDate: null as Date | null,
-    };
-  }
-  return {
-    productId: editingSale.productId,
-    variantId: editingSale.variantId ?? undefined,
-    quantity: editingSale.quantity,
-    payment: PAYMENT_METHODS.includes(editingSale.payment) ? editingSale.payment : "Pix",
-    customerId: editingSale.customerId ?? undefined,
-    dueDate: editingSale.dueDate ? new Date(`${editingSale.dueDate}T00:00:00`) : null,
-  };
+function initialCart(editingSale: Sale | null): CartItem[] {
+  if (!editingSale) return [];
+  // Edição pré-carrega os itens preservando o preço unitário original.
+  return editingSale.items.map((item) => ({
+    productId: item.productId,
+    variantId: item.variantId ?? null,
+    variantLabel: item.variantLabel ?? null,
+    quantity: item.quantity,
+    unitPrice: item.unitPrice,
+  }));
 }
 
 function filterProducts(products: Product[], query: string, category: string): Product[] {
@@ -542,11 +568,52 @@ function filterProducts(products: Product[], query: string, category: string): P
   });
 }
 
+/** Carrinho válido para salvar: itens, cliente, vencimento e estoque. */
+function cartCanSave(params: {
+  cart: CartItem[];
+  productsById: Map<string, Product>;
+  restored: Map<string, number>;
+  customerId?: string;
+  isFiadoPayment: boolean;
+  dueDate: Date | null;
+  total: number;
+}): boolean {
+  const { cart, productsById, restored } = params;
+  if (cart.length === 0 || !params.customerId || params.total <= 0) return false;
+  if (params.isFiadoPayment && !params.dueDate) return false;
+  return cart.every((item, index) => {
+    const product = productsById.get(item.productId);
+    if (!product) return false;
+    if (product.variants.length > 0 && !item.variantId) return false;
+    const max = cartItemMaxQuantity({
+      baseStock: baseStock(product, item.variantId),
+      restoredStock: restoredFor(restored, item.productId, item.variantId),
+      items: cart,
+      index,
+    });
+    return item.quantity >= 1 && item.quantity <= max;
+  });
+}
+
+function saveWarningMessage(params: {
+  cartLength: number;
+  customerId?: string;
+  isFiadoPayment: boolean;
+  dueDate: Date | null;
+}): string {
+  if (params.cartLength === 0) return "Adicione pelo menos um produto à venda.";
+  if (!params.customerId) return "Selecione o cliente da venda.";
+  if (params.isFiadoPayment && !params.dueDate) {
+    return "Informe a data de vencimento do fiado.";
+  }
+  return "Confira os itens da venda: algum produto está sem estoque suficiente.";
+}
+
 /**
  * Tela de registrar/editar venda (modal de tela cheia, mesmo padrão
- * visual dos detalhes). A listagem de Vendas fica limpa; todo o
- * formulário vive aqui. Ao confirmar, fecha e a listagem já mostra a
- * venda; cancelar/voltar fecha sem registrar.
+ * visual dos detalhes). A venda é um carrinho: tocar num produto
+ * adiciona 1 unidade; tamanho e quantidade se ajustam em "Itens da
+ * venda". Ao confirmar, fecha e a listagem já mostra a venda.
  */
 export function SaleFormModal({
   visible,
@@ -563,9 +630,7 @@ export function SaleFormModal({
   const { products, customers, addCustomer, addSale, updateSale, isDark } = useApp();
   const colors = getThemeColors(isDark);
   const insets = useSafeAreaInsets();
-  const [productId, setProductId] = useState("");
-  const [variantId, setVariantId] = useState<string>();
-  const [quantity, setQuantity] = useState(1);
+  const [cart, setCart] = useState<CartItem[]>([]);
   const [payment, setPayment] = useState("Pix");
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("Todas");
@@ -588,13 +653,12 @@ export function SaleFormModal({
       setQuery("");
       setCategory("Todas");
       setCustomerPickerOpen(false);
-      const initial = initialFormValues(editingSale);
-      setProductId(initial.productId);
-      setVariantId(initial.variantId);
-      setQuantity(initial.quantity);
-      setPayment(initial.payment);
-      setCustomerId(initial.customerId);
-      setDueDate(initial.dueDate);
+      setCart(initialCart(editingSale));
+      setPayment(
+        editingSale && PAYMENT_METHODS.includes(editingSale.payment) ? editingSale.payment : "Pix",
+      );
+      setCustomerId(editingSale?.customerId ?? undefined);
+      setDueDate(editingSale?.dueDate ? new Date(`${editingSale.dueDate}T00:00:00`) : null);
     }
   }
 
@@ -607,26 +671,21 @@ export function SaleFormModal({
     [products, query, category],
   );
   const productList = useIncrementalList(filteredProducts, `${query}|${category}`);
-
-  const product =
-    products.find((item) => item.id === productId) ??
-    products.find((item) => item.stock > 0) ??
-    products[0];
-  const hasVariants = (product?.variants.length ?? 0) > 0;
-  const selectedVariant = pickVariant(product, variantId, editingSale);
-  const availableStock = computeAvailableStock(product, selectedVariant, editingSale);
-  const total = (product?.price ?? 0) * quantity;
+  const productsById = useMemo(
+    () => new Map(products.map((product) => [product.id, product])),
+    [products],
+  );
+  const restored = useMemo(() => restoredStockMap(editingSale), [editingSale]);
+  const total = cartTotal(cart);
   const selectedCustomer = customers.find((customer) => customer.id === customerId);
   const isFiadoPayment = payment === "Fiado";
-  const canSave = canSaveSale({
-    hasProduct: Boolean(product),
+  const canSave = cartCanSave({
+    cart,
+    productsById,
+    restored,
     customerId,
     isFiadoPayment,
     dueDate,
-    hasVariants,
-    hasVariant: Boolean(selectedVariant),
-    quantity,
-    availableStock,
     total,
   });
 
@@ -635,24 +694,100 @@ export function SaleFormModal({
     if (method === "Fiado" && !dueDate) setDueDate(suggestedDueDate());
   };
 
+  /** Toque no produto: adiciona 1 un. (1º tamanho com estoque, se houver). */
+  const addProductToCart = (product: Product) => {
+    const variant =
+      product.variants.length === 0
+        ? undefined
+        : product.variants.find(
+            (candidate) =>
+              cartAvailableToAdd({
+                baseStock: candidate.stock,
+                restoredStock: restoredFor(restored, product.id, candidate.id),
+                items: cart,
+                productId: product.id,
+                variantId: candidate.id,
+              }) > 0,
+          );
+    if (product.variants.length > 0 && !variant) {
+      notifyWarning(`Sem estoque de ${product.name} para adicionar mais.`);
+      return;
+    }
+    const variantId = variant?.id ?? null;
+    const available = cartAvailableToAdd({
+      baseStock: baseStock(product, variantId),
+      restoredStock: restoredFor(restored, product.id, variantId),
+      items: cart,
+      productId: product.id,
+      variantId,
+    });
+    if (available < 1) {
+      notifyWarning(`Sem estoque de ${product.name} para adicionar mais.`);
+      return;
+    }
+    const inCart =
+      cart.find((item) => item.productId === product.id && item.variantId === variantId)
+        ?.quantity ?? 0;
+    setCart(
+      addCartItem(
+        cart,
+        {
+          productId: product.id,
+          variantId,
+          variantLabel: variant?.label ?? null,
+          quantity: 1,
+          unitPrice: product.price,
+        },
+        inCart + available,
+      ),
+    );
+  };
+
+  const productIsOut = (product: Product): boolean => {
+    if (product.variants.length === 0) {
+      return (
+        cartAvailableToAdd({
+          baseStock: product.stock,
+          restoredStock: restoredFor(restored, product.id, null),
+          items: cart,
+          productId: product.id,
+          variantId: null,
+        }) < 1
+      );
+    }
+    return product.variants.every(
+      (variant) =>
+        cartAvailableToAdd({
+          baseStock: variant.stock,
+          restoredStock: restoredFor(restored, product.id, variant.id),
+          items: cart,
+          productId: product.id,
+          variantId: variant.id,
+        }) < 1,
+    );
+  };
+
   const save = async () => {
-    if (!product || !canSave) {
+    if (!canSave) {
       notifyWarning(
-        saveWarning({
-          customerId,
-          isFiadoPayment,
-          dueDate,
-          hasVariants,
-          hasVariant: Boolean(selectedVariant),
-        }),
+        saveWarningMessage({ cartLength: cart.length, customerId, isFiadoPayment, dueDate }),
       );
       return;
     }
+    const first = cart[0];
     const sale = {
-      productId: product.id,
-      variantId: selectedVariant?.id ?? null,
-      variantLabel: selectedVariant?.label ?? null,
-      quantity,
+      items: cart.map((item) => ({
+        productId: item.productId,
+        variantId: item.variantId ?? null,
+        variantLabel: item.variantLabel ?? null,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        total: Math.round(item.quantity * item.unitPrice * 100) / 100,
+      })),
+      productId: first.productId,
+      variantId: first.variantId ?? null,
+      variantLabel: first.variantLabel ?? null,
+      quantity: cartQuantity(cart),
       total,
       payment,
       clientRequestId: saleRequestId,
@@ -729,14 +864,12 @@ export function SaleFormModal({
           renderItem={({ item }) => (
             <SaleProductRow
               item={item}
-              selected={product?.id === item.id}
-              isOut={item.stock === 0 && editingSale?.productId !== item.id}
+              inCartQuantity={cart
+                .filter((cartItem) => cartItem.productId === item.id)
+                .reduce((sum, cartItem) => sum + cartItem.quantity, 0)}
+              isOut={productIsOut(item)}
               isDark={isDark}
-              onSelect={() => {
-                setProductId(item.id);
-                setVariantId(undefined);
-                setQuantity(1);
-              }}
+              onSelect={() => addProductToCart(item)}
             />
           )}
           keyboardShouldPersistTaps="handled"
@@ -775,20 +908,14 @@ export function SaleFormModal({
           ListFooterComponent={
             <SaleFormFields
               productList={productList}
-              product={product}
-              editingSale={editingSale}
-              selectedVariant={selectedVariant}
-              quantity={quantity}
-              availableStock={availableStock}
+              cart={cart}
+              productsById={productsById}
+              restored={restored}
               customerName={selectedCustomer?.name}
               payment={payment}
               dueDate={dueDate}
               isDark={isDark}
-              onSelectVariant={(variantId) => {
-                setVariantId(variantId);
-                setQuantity(1);
-              }}
-              onChangeQuantity={setQuantity}
+              onChangeCart={setCart}
               onPickCustomer={() => setCustomerPickerOpen(true)}
               onChangePayment={changePayment}
               onChangeDueDate={setDueDate}
@@ -798,8 +925,8 @@ export function SaleFormModal({
 
         {/* Rodapé no fluxo: total sempre visível e botões empilhados. */}
         <SaleFormFooterBar
-          productName={product?.name}
-          variantLabel={selectedVariant?.label}
+          itemCount={cart.length}
+          unitCount={cartQuantity(cart)}
           total={total}
           editing={Boolean(editingSale)}
           canSave={canSave}
