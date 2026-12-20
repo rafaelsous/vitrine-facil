@@ -13,8 +13,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Check, Search, UserPlus, X } from "lucide-react-native";
 
-import { formatPhoneInput } from "../lib/customers";
-import { normalizeSearch } from "../lib/format";
+import { filterCustomersByQuery, formatPhoneInput } from "../lib/customers";
 import { errorMessage, notifyError, notifySuccess, notifyWarning } from "../lib/toast";
 import type { Customer } from "../store/AppStore";
 import { getThemeColors } from "../theme";
@@ -68,17 +67,10 @@ export function CustomerPickerModal({
     }
   }
 
-  const filteredCustomers = useMemo(() => {
-    const normalizedQuery = normalizeSearch(query);
-    const digitsQuery = query.replace(/\D/g, "");
-    return customers.filter((customer) => {
-      if (!normalizedQuery) return true;
-      if (normalizeSearch(customer.name).includes(normalizedQuery)) return true;
-      return Boolean(
-        digitsQuery && (customer.phone ?? "").replace(/\D/g, "").includes(digitsQuery),
-      );
-    });
-  }, [customers, query]);
+  const filteredCustomers = useMemo(
+    () => filterCustomersByQuery(customers, query),
+    [customers, query],
+  );
 
   const { visibleItems, visibleCount, totalCount, hasMore, loadMore } = useIncrementalList(
     filteredCustomers,

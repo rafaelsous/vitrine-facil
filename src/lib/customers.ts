@@ -1,4 +1,5 @@
-/** Clientes: máscara de telefone/WhatsApp e resumo do histórico. */
+/** Clientes: busca, máscara de telefone/WhatsApp e resumo do histórico. */
+import { normalizeSearch } from "./format";
 
 type CustomerSale = {
   customerId?: string | null;
@@ -65,4 +66,23 @@ export function customerStats(
     totalPurchased: Math.round(own.reduce((sum, sale) => sum + sale.total, 0) * 100) / 100,
     topCategory,
   };
+}
+
+type SearchableCustomer = { name: string; phone?: string | null };
+
+/**
+ * Busca de clientes por nome (sem acento/caixa) ou pelos dígitos do
+ * telefone. Usada na aba Clientes e na seleção de cliente da venda.
+ */
+export function filterCustomersByQuery<T extends SearchableCustomer>(
+  customers: T[],
+  query: string,
+): T[] {
+  const normalizedQuery = normalizeSearch(query);
+  const digitsQuery = query.replace(/\D/g, "");
+  return customers.filter((customer) => {
+    if (!normalizedQuery) return true;
+    if (normalizeSearch(customer.name).includes(normalizedQuery)) return true;
+    return Boolean(digitsQuery && (customer.phone ?? "").replace(/\D/g, "").includes(digitsQuery));
+  });
 }

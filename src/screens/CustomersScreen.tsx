@@ -2,21 +2,12 @@ import { useMemo, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { ChevronRight, MessageCircle, Search, TriangleAlert } from "lucide-react-native";
 
-import {
-  Button,
-  Card,
-  EmptyState,
-  Field,
-  Screen,
-  Title,
-  money,
-  normalizeSearch,
-} from "../components/UI";
+import { Button, Card, EmptyState, Field, Screen, Title, money } from "../components/UI";
 import { CustomerDetailModal } from "../components/DetailModals";
 import { ListSkeleton } from "../components/Skeleton";
 import { ListPaginationFooter } from "../components/ListPaginationFooter";
 import { useIncrementalList } from "../components/useIncrementalList";
-import { customerStats, formatPhoneInput } from "../lib/customers";
+import { customerStats, filterCustomersByQuery, formatPhoneInput } from "../lib/customers";
 import { confirmAction } from "../lib/confirm";
 import { customerBalance } from "../lib/receivables";
 import { errorMessage, notifyError, notifySuccess } from "../lib/toast";
@@ -52,17 +43,10 @@ export function CustomersScreen() {
   const [query, setQuery] = useState("");
   const [detailCustomerId, setDetailCustomerId] = useState<string>();
 
-  const filteredCustomers = useMemo(() => {
-    const normalizedQuery = normalizeSearch(query);
-    const digitsQuery = query.replace(/\D/g, "");
-    return customers.filter((customer) => {
-      if (!normalizedQuery) return true;
-      if (normalizeSearch(customer.name).includes(normalizedQuery)) return true;
-      return Boolean(
-        digitsQuery && (customer.phone ?? "").replace(/\D/g, "").includes(digitsQuery),
-      );
-    });
-  }, [customers, query]);
+  const filteredCustomers = useMemo(
+    () => filterCustomersByQuery(customers, query),
+    [customers, query],
+  );
 
   const customerList = useIncrementalList(filteredCustomers, query);
 

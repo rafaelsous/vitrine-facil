@@ -468,6 +468,10 @@ fotos de produto e as logos é o `scripts/backup-storage.mjs`. Não use
 `supabase storage cp` para isso: na CLI atual ele não copia do projeto
 remoto para a máquina local ("Unsupported operation"). A chave
 service_role fica só no terminal, nunca no `.env` do app nem em commit.
+Os scripts administrativos do Storage (`backup-storage.mjs` e
+`limpar-storage.mjs`) compartilham a leitura das variáveis, a criação
+do client e a listagem recursiva de buckets em
+`scripts/lib/storage-admin.mjs`.
 
 ## Preparar para uso real (limpar dados de teste)
 

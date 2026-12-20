@@ -17,40 +17,15 @@
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { createClient } from "@supabase/supabase-js";
+import { createStorageAdminClient, listAllFiles } from "./lib/storage-admin.mjs";
 
-const url = process.env.SUPABASE_URL;
-const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const destino =
   process.argv[2] ?? path.join("backup-storage", new Date().toISOString().slice(0, 10));
 
-if (!url || !serviceRoleKey) {
-  console.error(
-    "Defina SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY no terminal antes de rodar (veja o cabeçalho do script).",
-  );
-  process.exit(1);
-}
-
-const supabase = createClient(url, serviceRoleKey, {
-  auth: { persistSession: false },
-});
-
-/** Lista todos os arquivos de um bucket, descendo nas pastas. */
-async function listAllFiles(bucket, prefix = "") {
-  const { data, error } = await supabase.storage.from(bucket).list(prefix, { limit: 1000 });
-  if (error) throw new Error(`Listar ${bucket}/${prefix}: ${error.message}`);
-  const files = [];
-  for (const item of data ?? []) {
-    const filePath = prefix ? `${prefix}/${item.name}` : item.name;
-    // Pastas vêm sem id/metadata; arquivos têm id.
-    if (item.id) files.push(filePath);
-    else files.push(...(await listAllFiles(bucket, filePath)));
-  }
-  return files;
-}
+const supabase = createStorageAdminClient();
 
 async function backupBucket(bucket) {
-  const files = await listAllFiles(bucket);
+  const files = await listAllFiles(supabase, bucket);
   console.log(`\nBucket ${bucket}: ${files.length} arquivo(s)`);
   for (const file of files) {
     const { data, error } = await supabase.storage.from(bucket).download(file);
