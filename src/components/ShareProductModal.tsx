@@ -1,11 +1,10 @@
 import { useState } from "react";
-import { KeyboardAvoidingView, Modal, Platform, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, Modal, Platform, Share, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as FileSystem from "expo-file-system/legacy";
-import Share, { Social } from "react-native-share";
 
 import { buildProductShareMessage, isShareCancelled } from "../lib/shareProduct";
-import { errorMessage, notifyError } from "../lib/toast";
+import { errorMessage, notifyError, notifyWarning } from "../lib/toast";
 import type { Product } from "../store/AppStore";
 import { getThemeColors } from "../theme";
 import { Button } from "./Button";
@@ -42,9 +41,31 @@ export function ShareProductModal({ product, isDark, onClose }: Readonly<Props>)
     if (!text || sharing) return;
     setSharing(true);
     try {
+      // react-native-share é módulo nativo: não existe no Expo Go e o
+      // import no topo derrubava o app inteiro na abertura (erro
+      // 'RNShare' could not be found). Por isso o carregamento é tardio,
+      // só ao enviar, com reserva para o compartilhamento do sistema.
+      let shareSingle: typeof import("react-native-share").default.shareSingle | undefined;
+      try {
+        shareSingle = require("react-native-share").default.shareSingle;
+      } catch {
+        shareSingle = undefined;
+      }
+      if (!shareSingle) {
+        // Expo Go: sem o módulo nativo, compartilha só o texto pela
+        // folha do sistema (dá para escolher o WhatsApp nela). A foto
+        // anexada só funciona no APK/build de desenvolvimento.
+        const result = await Share.share({ message: text });
+        if (result.action === Share.dismissedAction) return;
+        notifyWarning(
+          "No Expo Go o envio direto ao WhatsApp com foto não está disponível; o texto foi compartilhado pela folha do sistema. No APK instalado, a foto vai anexada.",
+        );
+        onClose();
+        return;
+      }
       const url = coverUrl ? await downloadCover(coverUrl) : undefined;
-      const result = await Share.shareSingle({
-        social: Social.Whatsapp,
+      const result = await shareSingle({
+        social: "whatsapp" as never,
         message: text,
         ...(url ? { url, type: "image/jpeg" } : {}),
       });

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { Moon, Sun, TriangleAlert } from "lucide-react-native";
+import { TriangleAlert } from "lucide-react-native";
 
 import { Button, Card, Field, Screen, Title } from "../components/UI";
 import { StoreLogoPicker } from "../components/StoreLogoPicker";
@@ -14,7 +14,7 @@ import { getThemeColors } from "../theme";
 type Errors = Partial<Record<"name" | "email" | "password" | "storeName", string>>;
 
 export function AuthScreen() {
-  const { registerUser, login, resetPassword, isDark, toggleTheme } = useApp();
+  const { registerUser, login, resetPassword, isDark } = useApp();
   const colors = getThemeColors(isDark);
   const [mode, setMode] = useState<"register" | "login">("login");
   const [name, setName] = useState("");
@@ -79,26 +79,7 @@ export function AuthScreen() {
 
   return (
     <Screen scroll refreshable={false}>
-      <View className="flex-row items-start justify-between gap-3">
-        <View className="flex-1">
-          <Title subtitle="Gestão simples para o seu negócio">Vitrine Fácil</Title>
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={isDark ? "Usar tema claro" : "Usar tema escuro"}
-          accessibilityState={{ selected: isDark }}
-          onPress={toggleTheme}
-          className="mt-4 min-h-[48px] min-w-[48px] items-center justify-center rounded-2xl border"
-          android_ripple={{ color: colors.selectedSurface }}
-          style={{ backgroundColor: colors.surface, borderColor: colors.border }}
-        >
-          {isDark ? (
-            <Sun color={colors.warning} size={22} />
-          ) : (
-            <Moon color={colors.primaryText} size={22} />
-          )}
-        </Pressable>
-      </View>
+      <Title subtitle="Gestão simples para o seu negócio">Vitrine Fácil</Title>
 
       {!isSupabaseConfigured && (
         <Card className="mb-5">

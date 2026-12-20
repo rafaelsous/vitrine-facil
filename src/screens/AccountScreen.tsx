@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { Check, Moon, Sun } from "lucide-react-native";
+import { Check } from "lucide-react-native";
 
-import { ActionLink, Button, Card, EmptyState, Field, Screen, Title } from "../components/UI";
+import { ActionLink, Button, Card, Chip, EmptyState, Field, Screen, Title } from "../components/UI";
 import { StoreLogoPicker } from "../components/StoreLogoPicker";
 
 import { useApp } from "../store/AppStore";
@@ -21,7 +21,8 @@ export function AccountScreen() {
     switchStore,
     logout,
     isDark,
-    toggleTheme,
+    themePreference,
+    setThemePreference,
   } = useApp();
   const colors = getThemeColors(isDark);
   const [scrollToTopSignal, setScrollToTopSignal] = useState(0);
@@ -103,26 +104,7 @@ export function AccountScreen() {
 
   return (
     <Screen scroll scrollToTopSignal={scrollToTopSignal}>
-      <View className="flex-row items-start justify-between gap-3">
-        <View className="flex-1">
-          <Title subtitle={currentUser?.email}>Conta e lojas</Title>
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={isDark ? "Usar tema claro" : "Usar tema escuro"}
-          accessibilityState={{ selected: isDark }}
-          onPress={toggleTheme}
-          className="mt-4 min-h-[48px] min-w-[48px] items-center justify-center rounded-2xl border"
-          android_ripple={{ color: colors.selectedSurface }}
-          style={{ backgroundColor: colors.surface, borderColor: colors.border }}
-        >
-          {isDark ? (
-            <Sun color={colors.warning} size={22} />
-          ) : (
-            <Moon color={colors.primaryText} size={22} />
-          )}
-        </Pressable>
-      </View>
+      <Title subtitle={currentUser?.email}>Conta e lojas</Title>
 
       <Card className="mb-5">
         <Text className="text-base" style={{ color: colors.muted }}>
@@ -134,9 +116,29 @@ export function AccountScreen() {
         <Text numberOfLines={1} className="mt-1 text-base" style={{ color: colors.muted }}>
           {currentUser?.email}
         </Text>
-        <Text className="mt-3 text-base" style={{ color: colors.muted }}>
-          Tema: {isDark ? "escuro" : "claro"} — toque no ícone acima para alternar.
+        <Text className="mt-4 text-base font-semibold" style={{ color: colors.text }}>
+          Tema do aplicativo
         </Text>
+        <Text className="mt-1 text-base" style={{ color: colors.muted }}>
+          No automático, o tema acompanha o do dispositivo. Você pode fixar claro ou escuro aqui.
+        </Text>
+        <View className="mt-3 flex-row flex-wrap gap-y-2">
+          <Chip
+            label="Automático"
+            selected={themePreference === "system"}
+            onPress={() => setThemePreference("system")}
+          />
+          <Chip
+            label="Claro"
+            selected={themePreference === "light"}
+            onPress={() => setThemePreference("light")}
+          />
+          <Chip
+            label="Escuro"
+            selected={themePreference === "dark"}
+            onPress={() => setThemePreference("dark")}
+          />
+        </View>
       </Card>
 
       {open && (

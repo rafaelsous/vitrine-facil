@@ -14,7 +14,7 @@ validada com uma loja real como caso-piloto.
 
 - **Conta e lojas**: cadastro e login com e-mail e senha, recuperação de
   senha, múltiplas lojas vinculadas ao mesmo usuário, logo da loja
-  (opcional, com recorte quadrado) e tema claro/escuro.
+  (opcional, com recorte quadrado) e tema dinâmico: por padrão acompanha o tema do dispositivo (claro/escuro, reagindo à troca no sistema), e na aba Conta dá para fixar claro, escuro ou voltar ao automático.
 - **Início**: saldo do mês (entradas − saídas), **card "Total a receber"**
   (soma dos fiados em aberto, com destaque dos vencidos; toque abre as
   Vendas), itens em estoque, produtos com estoque baixo e acesso rápido.
@@ -38,7 +38,10 @@ validada com uma loja real como caso-piloto.
   tamanhos com estoque — ajuste para promoção/época do ano) e envia com
   a foto principal anexada (sem foto, só o texto); o contato é escolhido
   dentro do WhatsApp. Como usa a biblioteca nativa `react-native-share`,
-  essa função só aparece em APK gerado após `prebuild` (não no Expo Go);
+  o envio direto com foto só funciona em APK gerado após `prebuild`; no
+  Expo Go o app abre normalmente e o compartilhamento cai para a folha
+  do sistema, só com o texto (o módulo nativo é carregado tardiamente,
+  nunca no import do topo, senão o Expo Go nem abre);
   busca sem diferenciar acentos, filtro por
   **Todos / Estoque baixo / Esgotados** (com contagem) e alertas de
   estoque baixo/esgotado.
@@ -299,14 +302,42 @@ Antes do primeiro build de produção:
 3. Rode o workflow:
    `npx eas-cli@latest workflow:run create-production-builds.yml`
 
-A splash screen (`assets/splash-icon.png`, via plugin
-`expo-splash-screen` no `app.json`) mostra o ícone da vitrine e o nome
-"Vitrine Fácil" centralizados sobre o fundo violeta da marca, nos temas
-claro e escuro. A imagem é quadrada com margens generosas e largura de
-260dp porque o Android 12+ recorta a splash numa máscara circular —
-imagem larga demais corta as pontas do nome. Ela só aparece em build
-nativo (dev client/preview/production); no Expo Go, a splash é a do
-próprio Expo Go.
+O ícone segue o template oficial do Expo (Figma "Expo App Icon &
+Splash"): `assets/icon.png` (1024×1024 opaco, iOS/web) e, no Android,
+os três ícones adaptativos — `assets/adaptive-icon.png` (foreground
+transparente, símbolo dentro da safe zone central para não cortar nas
+máscaras circular/squircle), `assets/adaptive-icon-background.png`
+(fundo violeta da marca) e `assets/adaptive-icon-monochrome.png`
+(silhueta de uma cor para os themed icons do Android 13+), ligados em
+`android.adaptiveIcon` no `app.json`. Ícone e splash são nativos:
+mudança neles exige `npx expo prebuild --platform android --clean` e
+APK novo; não aparecem no Expo Go.
+
+A splash screen (via plugin `expo-splash-screen` no `app.json`) mostra
+o ícone da vitrine e o nome "Vitrine Fácil" centralizados sobre o fundo
+do tema do dispositivo: claro (`assets/splash-icon.png`, símbolo
+violeta sobre `#E9EEF5`) ou escuro (`assets/splash-icon-dark.png`,
+símbolo branco sobre `#020617`). A imagem é quadrada com margens
+generosas e largura de 260dp porque o Android 12+ recorta a splash
+numa máscara circular — imagem larga demais corta as pontas do nome.
+Ela só aparece em build nativo (dev client/preview/production); no
+Expo Go, a splash é a do próprio Expo Go. O `App.tsx` segura a splash
+(`preventAutoHideAsync`) até a sessão/cache estarem prontos e só então
+a esconde (`hideAsync`).
+
+O fundo da janela do Android (`backgroundColor` no `app.json` +
+plugin local `plugins/with-night-window-background.js` para a variante
+noturna) é a mesma cor do fundo do tema/loading. Isso é proposital:
+entre a splash sumir e o primeiro frame do app — principalmente no
+dev client enquanto o bundle carrega do Metro — o Android mostra o
+fundo da janela; com a cor igual à do loading, esse intervalo não
+aparece como tela vazia de outra cor. Não tente igualar esse fundo à
+splash com drawable: o Android 12+ exibe o ícone da splash em tamanho
+reduzido e o drawable em outro, gerando piscada entre dois tamanhos
+(testado em 2026-12-20). Mudança de splash/fundo é nativa:
+`npx expo prebuild --platform android --clean` + build novo (o
+`expo run:android` sozinho não refaz o prebuild se `android/` já
+existe).
 
 Para instalar e testar no aparelho antes de publicar, gere o APK do
 perfil `preview`: `npx eas-cli@latest build -p android --profile preview`
@@ -352,8 +383,13 @@ evita esse problema.
   `src/components/Toast.tsx`, ícones Lucide). Depois de atualizar,
   rode `npm ci` e reinicie com `npx expo start -c`.
 
-- **Tela de erro no Expo Go ao abrir**: confirme que as migrations 0001–0006
-  foram aplicadas, que o `.env` está preenchido e reinicie com
+- **Tela de erro no Expo Go ao abrir**: se o erro citar `RNShare`
+  (`'RNShare' could not be found`), é versão antiga do código importando o
+  `react-native-share` no topo do arquivo — o módulo nativo não existe no
+  Expo Go e derruba o app na abertura; atualize para a versão com
+  carregamento tardio (no Expo Go o compartilhamento cai para a folha do
+  sistema, só com texto). Nos demais casos, confirme que as migrations
+  0001–0009 foram aplicadas, que o `.env` está preenchido e reinicie com
   `npx expo start -c`.
 - **“O aplicativo ainda não foi conectado ao servidor”**: faltam as
   variáveis `EXPO_PUBLIC_SUPABASE_URL`/`EXPO_PUBLIC_SUPABASE_KEY` no `.env`.
@@ -404,7 +440,10 @@ caminhos eram os mais longos. Também ajuda habilitar caminhos longos
 no Windows (`LongPathsEnabled=1` no registro, como administrador,
 reiniciando depois) e manter o projeto num caminho curto (ex.: `C:\vf`).
 Após mudar algo nativo, rode `npx expo prebuild --platform android
---clean` antes do `gradlew.bat assembleRelease`.
+--clean` antes do `gradlew.bat assembleRelease`. No **EAS Build**
+(nuvem) o plugin se desativa sozinho (`EAS_BUILD=true`): a imagem do
+EAS não tem o CMake 3.31.6 (erro `CXX1300`) e o Linux não tem o limite
+de caminho do Windows.
 
 ## Backup semanal do Supabase
 

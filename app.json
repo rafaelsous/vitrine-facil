@@ -5,12 +5,14 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#5B21B6",
+    "backgroundColor": "#E9EEF5",
     "assetBundlePatterns": ["**/*"],
     "android": {
       "package": "com.vitrinefacil.app",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundImage": "./assets/adaptive-icon-background.png",
+        "monochromeImage": "./assets/adaptive-icon-monochrome.png",
         "backgroundColor": "#5B21B6"
       },
       "softwareKeyboardLayoutMode": "resize"
@@ -37,13 +39,14 @@
           "image": "./assets/splash-icon.png",
           "imageWidth": 260,
           "resizeMode": "contain",
-          "backgroundColor": "#5B21B6",
+          "backgroundColor": "#E9EEF5",
           "dark": {
-            "image": "./assets/splash-icon.png",
-            "backgroundColor": "#5B21B6"
+            "image": "./assets/splash-icon-dark.png",
+            "backgroundColor": "#020617"
           }
         }
       ],
+      "./plugins/with-night-window-background",
       "./plugins/with-cmake-version",
       [
         "react-native-share",
@@ -57,12 +60,6 @@
     "scheme": "vitrinefacil",
     "web": {
       "favicon": "./assets/favicon.png"
-    },
-    "extra": {
-      "eas": {
-        "projectId": "41d124db-011a-407c-a7a5-e68b3ab55686"
-      }
-    },
-    "owner": "rafael.sousa"
+    }
   }
 }

@@ -1,4 +1,4 @@
-import { AppState } from "react-native";
+import { AppState, useColorScheme } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   createContext,
@@ -247,6 +247,8 @@ function getOperationErrorMessage(error: unknown, operation: string) {
   }
   return `Não foi possível ${operation}. Tente novamente.`;
 }
+export type ThemePreference = "system" | "light" | "dark";
+
 type AppContextValue = {
   isReady: boolean;
   isAuthenticated: boolean;
@@ -261,7 +263,8 @@ type AppContextValue = {
   isStoreDataReady: boolean;
   storeDataError?: string;
   isDark: boolean;
-  toggleTheme: () => void;
+  themePreference: ThemePreference;
+  setThemePreference: (preference: ThemePreference) => void;
   refreshCurrentUser: () => Promise<void>;
   isRefreshing: boolean;
   isProcessing: boolean;
@@ -737,7 +740,13 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
   const [storeData, setStoreData] = useState<Record<string, StoreData>>({});
   const [storeDataError, setStoreDataError] = useState<string>();
   const [activeStoreId, setActiveStoreId] = useState<string>();
-  const [isDark, setIsDark] = useState(false);
+  // Tema dinâmico: por padrão segue o dispositivo (useColorScheme
+  // reage à troca no sistema); a usuária pode fixar claro/escuro ou
+  // voltar ao automático na tela Conta.
+  const systemScheme = useColorScheme();
+  const [themePreference, setThemePreferenceState] = useState<ThemePreference>("system");
+  const isDark =
+    themePreference === "system" ? systemScheme === "dark" : themePreference === "dark";
   const [isReady, setIsReady] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [processingCount, setProcessingCount] = useState(0);
@@ -933,9 +942,11 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       try {
         const [{ data: sessionData }, theme] = await Promise.all([
           supabase.auth.getSession(),
-          AsyncStorage.getItem("vitrine-facil-theme"),
+          AsyncStorage.getItem("vitrine-facil-theme-preference"),
         ]);
-        if (mounted) setIsDark(theme === "dark");
+        if (mounted && (theme === "light" || theme === "dark" || theme === "system")) {
+          setThemePreferenceState(theme);
+        }
         if (sessionData.session && mounted) {
           // Abre já com usuário provisório + cache local; perfil, lojas
           // e dados atualizam em segundo plano (rede lenta não segura
@@ -1040,12 +1051,11 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       isStoreDataReady,
       storeDataError,
       isDark,
-      toggleTheme: () =>
-        setIsDark((dark) => {
-          const next = !dark;
-          void AsyncStorage.setItem("vitrine-facil-theme", next ? "dark" : "light");
-          return next;
-        }),
+      themePreference,
+      setThemePreference: (preference) => {
+        setThemePreferenceState(preference);
+        void AsyncStorage.setItem("vitrine-facil-theme-preference", preference);
+      },
       refreshCurrentUser: () =>
         withProcessing("Atualizando usuário...", async () => {
           if (currentUser?.id) await refreshUser(currentUser.id);
@@ -1432,6 +1442,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       isStoreDataReady,
       storeDataError,
       isDark,
+      themePreference,
       isRefreshing,
       processingCount,
       processingMessage,

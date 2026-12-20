@@ -16,3 +16,6 @@ ios/
 
 # Vinculo local da CLI do Supabase
 supabase/.temp/
+
+# Chave da service account do Google Play (nunca commitar)
+vitrine-facil-*.json

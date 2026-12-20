@@ -3,7 +3,8 @@ import "./global.css";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { DarkTheme, DefaultTheme, NavigationContainer } from "@react-navigation/native";
 import { StatusBar } from "expo-status-bar";
-import type { ReactNode } from "react";
+import * as SplashScreen from "expo-splash-screen";
+import { useEffect, type ReactNode } from "react";
 import { Home, Package, ShoppingBag, UserRound, Users, WalletCards } from "lucide-react-native";
 import { ActivityIndicator, Text, View } from "react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -30,6 +31,11 @@ export type RootTabParamList = {
 };
 
 const Tabs = createBottomTabNavigator<RootTabParamList>();
+
+// Segura a splash nativa até a sessão/cache estarem prontos: sem isso,
+// ela some no primeiro frame e aparece a tela roxa vazia (fundo da
+// janela) antes da Home carregar os dados.
+void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
 function Navigation() {
   const { isDark, products } = useApp();
@@ -151,6 +157,12 @@ export default function App() {
 function AppContent() {
   const { isReady, isAuthenticated, isDark } = useApp();
   const colors = getThemeColors(isDark);
+
+  useEffect(() => {
+    if (isReady) {
+      void SplashScreen.hideAsync().catch(() => undefined);
+    }
+  }, [isReady]);
 
   let content: ReactNode;
   if (!isReady) {
