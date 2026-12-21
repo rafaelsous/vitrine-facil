@@ -591,5 +591,8 @@ usuário e a loja recém-criados.
   Jest — lógica em `src/lib`, tema e componentes básicos testados;
   telas, store e modais dependem de Supabase/aparelho e são validados
   manualmente, então ficam fora do percentual (sem isso o Sonar
-  reportava ~16% dividindo pelo app inteiro). Fluxos com Supabase e
+  reportava ~16% dividindo pelo app inteiro). Arquivos de teste,
+  mocks, configs e a camada `src/db` (Drizzle/SQLite não usada) ficam
+  fora da análise (`sonar.exclusions`/`sonar.tests`) — teste não é
+  código de produção e contava como 0% de cobertura. Fluxos com Supabase e
   gestos no aparelho continuam dependendo de teste manual.
