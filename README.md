@@ -584,5 +584,10 @@ usuário e a loja recém-criados.
   conferir `sonar.projectKey`/`sonar.organization` no
   `sonar-project.properties` e cadastrar o token gerado como secret
   `SONAR_TOKEN` no GitHub (Settings > Secrets and variables >
-  Actions). Fluxos com Supabase e gestos no aparelho continuam
-  dependendo de teste manual.
+  Actions). O escopo da cobertura no Sonar
+  (`sonar.coverage.exclusions`) espelha o `collectCoverageFrom` do
+  Jest — lógica em `src/lib`, tema e componentes básicos testados;
+  telas, store e modais dependem de Supabase/aparelho e são validados
+  manualmente, então ficam fora do percentual (sem isso o Sonar
+  reportava ~16% dividindo pelo app inteiro). Fluxos com Supabase e
+  gestos no aparelho continuam dependendo de teste manual.
