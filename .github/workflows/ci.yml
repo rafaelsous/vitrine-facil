@@ -7,8 +7,14 @@ on:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
     steps:
+      # fetch-depth 0: historico completo para o SonarCloud identificar
+      # codigo novo e importar a cobertura da analise via CI.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -18,4 +24,16 @@ jobs:
       - run: npm run lint
       - run: npm run lint:sonar
       - run: npm run format:check
-      - run: npm test -- --ci
+      # Com cobertura: gera coverage/lcov.info para o SonarCloud.
+      - run: npm test -- --ci --coverage
+      # Analise do SonarCloud via CI (a analise automatica nao tem
+      # cobertura). So roda com o secret SONAR_TOKEN cadastrado no
+      # GitHub; sem ele, o CI segue verde sem enviar analise.
+      - name: SonarCloud Scan
+        if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@v5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.host.url=https://sonarcloud.io

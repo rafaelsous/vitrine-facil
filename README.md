@@ -574,5 +574,15 @@ usuário e a loja recém-criados.
   compartilhamento no WhatsApp, clientes/fiado, carrinho de venda com
   vários itens, componentes básicos e contraste do tema claro; o CI
   (`.github/workflows/ci.yml`) roda typecheck, lint, Sonar, Prettier e
-  testes a cada push/pull request. Fluxos com Supabase e gestos no
-  aparelho continuam dependendo de teste manual.
+  testes com cobertura a cada push/pull request. A análise do
+  SonarCloud roda via CI (a análise automática não importa cobertura):
+  o Jest gera `coverage/lcov.info`, o `sonar-project.properties` aponta
+  para ele e o passo SonarCloud Scan envia a análise usando o secret
+  `SONAR_TOKEN` do GitHub — sem o secret, o passo é pulado e o CI segue
+  verde. Para ativar: em SonarCloud > Administration > Analysis
+  Method, trocar para CI-based analysis (desliga a automática),
+  conferir `sonar.projectKey`/`sonar.organization` no
+  `sonar-project.properties` e cadastrar o token gerado como secret
+  `SONAR_TOKEN` no GitHub (Settings > Secrets and variables >
+  Actions). Fluxos com Supabase e gestos no aparelho continuam
+  dependendo de teste manual.
