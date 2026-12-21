@@ -571,8 +571,10 @@ usuário e a loja recém-criados.
 - Os testes automatizados (`src/__tests__/`, Jest + React Native Testing
   Library) cobrem formatação/validação de valores, formulário de produto,
   estoque baixo/esgotado, filtro financeiro por período, e-mail, toast,
-  compartilhamento no WhatsApp, clientes/fiado, carrinho de venda com
-  vários itens, componentes básicos e contraste do tema claro; o CI
+  compartilhamento no WhatsApp, clientes/fiado, busca de clientes,
+  carrinho de venda com vários itens, id de requisição, seleção/câmera
+  de fotos do produto e logo da loja (módulos do Expo mockados),
+  componentes básicos e contraste dos temas claro e escuro; o CI
   (`.github/workflows/ci.yml`) roda typecheck, lint, Sonar, Prettier e
   testes com cobertura a cada push/pull request. A análise do
   SonarCloud roda via CI (a análise automática não importa cobertura):

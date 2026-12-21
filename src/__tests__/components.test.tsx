@@ -21,6 +21,14 @@ describe("Chip", () => {
     expect(onPress).toHaveBeenCalledTimes(1);
   });
 
+  it("pressionar e soltar não quebra o chip", async () => {
+    await render(<Chip label="Bolsas" selected={false} onPress={jest.fn()} />);
+    const chip = screen.getByLabelText("Bolsas");
+    await fireEvent(chip, "pressIn");
+    await fireEvent(chip, "pressOut");
+    expect(chip).toBeTruthy();
+  });
+
   it("não selecionado anuncia selected=false", async () => {
     await render(<Chip label="Calçados" selected={false} onPress={jest.fn()} />);
     expect(screen.getByLabelText("Calçados").props.accessibilityState.selected).toBe(false);
@@ -33,6 +41,29 @@ describe("Button", () => {
     await render(<Button label="Salvar produto" onPress={onPress} disabled />);
     const button = screen.getByLabelText("Salvar produto");
     expect(button.props.accessibilityState.disabled).toBe(true);
+    fireEvent.press(button);
+    expect(onPress).not.toHaveBeenCalled();
+  });
+
+  it("destrutivo chama onPress", async () => {
+    const onPress = jest.fn();
+    await render(<Button label="Sair" onPress={onPress} destructive />);
+    fireEvent.press(screen.getByLabelText("Sair"));
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it("secundário chama onPress", async () => {
+    const onPress = jest.fn();
+    await render(<Button label="Cancelar" onPress={onPress} secondary />);
+    fireEvent.press(screen.getByLabelText("Cancelar"));
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it("loading anuncia ocupado e não chama onPress", async () => {
+    const onPress = jest.fn();
+    await render(<Button label="Salvando" onPress={onPress} loading />);
+    const button = screen.getByLabelText("Salvando");
+    expect(button.props.accessibilityState.busy).toBe(true);
     fireEvent.press(button);
     expect(onPress).not.toHaveBeenCalled();
   });
@@ -109,6 +140,12 @@ describe("contraste do tema claro (WCAG AA)", () => {
   it("bordas de cartões e campos têm pelo menos 3:1", async () => {
     expect(contrast(light.border, light.surface)).toBeGreaterThanOrEqual(3);
     expect(contrast(light.inputBorder, light.surface)).toBeGreaterThanOrEqual(3);
+  });
+
+  it("texto sobre o botão destrutivo tem pelo menos 4,5:1 nos dois temas", async () => {
+    expect(contrast(light.onDanger, light.dangerBackground)).toBeGreaterThanOrEqual(4.5);
+    const dark = themeColors.dark;
+    expect(contrast(dark.onDanger, dark.dangerBackground)).toBeGreaterThanOrEqual(4.5);
   });
 
   it("texto sobre o botão primário e desabilitado têm pelo menos 4,5:1", async () => {

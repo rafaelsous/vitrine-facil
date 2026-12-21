@@ -5,6 +5,7 @@ import {
   cartQuantity,
   cartTotal,
   changeCartItemVariant,
+  saleItemsSummary,
   setCartItemQuantity,
   type CartItem,
 } from "../lib/saleCart";
@@ -94,5 +95,17 @@ describe("carrinho de venda", () => {
         variantId: "v-g",
       }),
     ).toBe(4);
+  });
+});
+
+describe("saleItemsSummary", () => {
+  it("um item mostra só o nome", () => {
+    expect(saleItemsSummary("Camiseta", 1)).toBe("Camiseta");
+    expect(saleItemsSummary("Camiseta", 0)).toBe("Camiseta");
+  });
+
+  it("itens extras aparecem no resumo, singular e plural", () => {
+    expect(saleItemsSummary("Camiseta", 2)).toBe("Camiseta +1 item");
+    expect(saleItemsSummary("Camiseta", 4)).toBe("Camiseta +3 itens");
   });
 });

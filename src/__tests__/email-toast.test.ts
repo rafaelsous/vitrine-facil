@@ -1,5 +1,12 @@
 import { isValidEmail } from "../lib/email";
-import { errorMessage, notifyError, notifySuccess, subscribeToasts } from "../lib/toast";
+import {
+  errorMessage,
+  notifyError,
+  notifyInfo,
+  notifySuccess,
+  notifyWarning,
+  subscribeToasts,
+} from "../lib/toast";
 
 describe("isValidEmail", () => {
   it("aceita e-mails válidos", () => {
@@ -22,11 +29,15 @@ describe("toast", () => {
     const unsubscribe = subscribeToasts((toast) => received.push(toast));
     notifySuccess("Produto cadastrado.");
     notifyError("Não foi possível salvar.");
+    notifyInfo("Sincronizando dados.");
+    notifyWarning("Confira a quantidade.");
     unsubscribe();
     notifySuccess("Não deve chegar.");
-    expect(received).toHaveLength(2);
+    expect(received).toHaveLength(4);
     expect(received[0]).toMatchObject({ type: "success", message: "Produto cadastrado." });
     expect(received[1]).toMatchObject({ type: "error" });
+    expect(received[2]).toMatchObject({ type: "info", message: "Sincronizando dados." });
+    expect(received[3]).toMatchObject({ type: "warning" });
   });
 
   it("errorMessage usa a mensagem do erro ou o texto reserva", () => {
