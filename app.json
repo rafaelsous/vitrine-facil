@@ -6,7 +6,9 @@
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#E9EEF5",
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "android": {
       "package": "com.vitrinefacil.app",
       "adaptiveIcon": {
@@ -15,7 +17,10 @@
         "monochromeImage": "./assets/adaptive-icon-monochrome.png",
         "backgroundColor": "#5B21B6"
       },
-      "softwareKeyboardLayoutMode": "resize"
+      "softwareKeyboardLayoutMode": "resize",
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "ios": {
       "bundleIdentifier": "com.vitrinefacil.app",
@@ -59,8 +64,13 @@
       [
         "react-native-share",
         {
-          "android": ["com.whatsapp", "com.whatsapp.w4b"],
-          "ios": ["whatsapp"]
+          "android": [
+            "com.whatsapp",
+            "com.whatsapp.w4b"
+          ],
+          "ios": [
+            "whatsapp"
+          ]
         }
       ]
     ],
@@ -68,6 +78,11 @@
     "scheme": "vitrinefacil",
     "web": {
       "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "41d124db-011a-407c-a7a5-e68b3ab55686"
+      }
     }
   }
 }

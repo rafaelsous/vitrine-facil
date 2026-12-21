@@ -16,14 +16,39 @@ npx supabase db dump --remote --data-only --use-copy -f "C:\Backups\vitrine-faci
 
 Se a CLI pedir a senha do banco, digite só no terminal.
 
-## 2. Conferência rápida
+## 2. Imagens (fotos dos produtos e logo da loja)
+
+O dump do banco **não** inclui os arquivos do Storage. Sem esta etapa, uma
+restauração traz os produtos, mas sem as fotos e sem a logo. A CLI do
+Supabase não copia do projeto remoto para o computador
+(`storage cp` retorna "Unsupported operation"), por isso a cópia é feita
+pelo script do projeto, na mesma pasta da semana:
+
+```powershell
+$env:SUPABASE_URL = "https://SEU-PROJETO.supabase.co"
+$env:SUPABASE_SERVICE_ROLE_KEY = "<chave secret/service_role do painel>"
+node scripts/backup-storage.mjs "C:\Backups\vitrine-facil\$data"
+Remove-Item Env:SUPABASE_SERVICE_ROLE_KEY
+```
+
+A chave fica só no terminal: nunca no `.env` do app, nunca em commit,
+nunca no chat. O script baixa os buckets `product-photos` e `store-logos`
+mantendo os caminhos originais, dentro da pasta da semana.
+
+## 3. Conferência rápida
 
 - Os 3 arquivos `.sql` existem e têm tamanho maior que zero.
+- As pastas `product-photos` e `store-logos` existem na pasta da semana,
+  com as fotos/logos dentro (se a loja ainda não tiver foto nenhuma, o
+  script avisa 0 arquivos).
 - Mantenha pelo menos as 4 últimas semanas; apague as mais antigas.
 
-## 3. Restaurar (só em emergência)
+## 4. Restaurar (só em emergência)
 
 1. Criar projeto novo no Supabase e linkar a CLI nele.
 2. Aplicar `roles.sql`, `schema.sql` e `data.sql` nessa ordem
    (SQL Editor ou `psql` com a connection string do painel).
-3. Atualizar a URL/chave publicável no `.env`/EAS e gerar novo APK.
+3. Recriar os buckets `product-photos` e `store-logos` (as migrations já
+   criam) e subir os arquivos das pastas de mesmo nome mantendo os
+   caminhos — é o caminho que o banco guarda para cada foto/logo.
+4. Atualizar a URL/chave publicável no `.env`/EAS e gerar novo APK.
