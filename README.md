@@ -306,7 +306,9 @@ Antes do primeiro build de produção:
 3. Rode o workflow:
    `npx eas-cli@latest workflow:run create-production-builds.yml`
 
-O ícone segue o template oficial do Expo (Figma "Expo App Icon &
+A logo é uma sacola de compras com um "V" interno, em branco sobre o
+violeta da marca, com respiro generoso (símbolo a ~44% da largura do
+ícone). O ícone segue o template oficial do Expo (Figma "Expo App Icon &
 Splash"): `assets/icon.png` (1024×1024 opaco, iOS/web) e, no Android,
 os três ícones adaptativos — `assets/adaptive-icon.png` (foreground
 transparente, símbolo dentro da safe zone central para não cortar nas
@@ -318,7 +320,7 @@ mudança neles exige `npx expo prebuild --platform android --clean` e
 APK novo; não aparecem no Expo Go.
 
 A splash screen (via plugin `expo-splash-screen` no `app.json`) mostra
-o ícone da vitrine e o nome "Vitrine Fácil" centralizados sobre o fundo
+o ícone da sacola com "V" e o nome "Vitrine Fácil" centralizados sobre o fundo
 do tema do dispositivo: claro (`assets/splash-icon.png`, símbolo
 violeta sobre `#E9EEF5`) ou escuro (`assets/splash-icon-dark.png`,
 símbolo branco sobre `#020617`). A imagem é quadrada com margens
