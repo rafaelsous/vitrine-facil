@@ -32,9 +32,9 @@ export function Button({
   let borderColor: string = colors.primary;
   let textColor: string = colors.onPrimary;
   if (destructive) {
-    backgroundColor = colors.danger;
-    borderColor = colors.danger;
-    textColor = "#FFFFFF";
+    backgroundColor = colors.dangerBackground;
+    borderColor = colors.dangerBackground;
+    textColor = colors.onDanger;
   }
   if (secondary) {
     backgroundColor = colors.surface;

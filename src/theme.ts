@@ -21,6 +21,8 @@ export const themeColors = {
     success: "#065F46",
     warning: "#92400E",
     danger: "#991B1B",
+    dangerBackground: "#991B1B",
+    onDanger: "#FFFFFF",
     border: "#6E8099",
     inputBorder: "#5B6B82",
     placeholder: "#4B5B73",
@@ -43,6 +45,11 @@ export const themeColors = {
     success: "#6EE7B7",
     warning: "#FCD34D",
     danger: "#FCA5A5",
+    // Fundo de botão destrutivo: o danger acima é cor de TEXTO sobre
+    // superfície escura (rosa claro, 9,4:1); como fundo com texto
+    // branco ele caía para 1,9:1. Este vermelho escuro dá 6,5:1.
+    dangerBackground: "#B91C1C",
+    onDanger: "#FFFFFF",
     border: "#334155",
     inputBorder: "#64748B",
     placeholder: "#94A3B8",

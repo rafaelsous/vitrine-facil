@@ -113,7 +113,11 @@ validada com uma loja real como caso-piloto.
 ## Acessibilidade e design
 
 - Cores centralizadas em `src/theme.ts`, com contraste mínimo de 4,5:1
-  (WCAG AA) para textos nos temas claro e escuro. No tema claro, o fundo
+  (WCAG AA) para textos nos temas claro e escuro. Cor de texto e cor
+  de fundo são tokens separados (`danger` x `dangerBackground`/
+  `onDanger`): no tema escuro, o rosa claro de texto como fundo de
+  botão destrutivo com texto branco caía para 1,9:1 — o fundo
+  destrutivo é vermelho escuro nos dois temas (6,5:1 no escuro). No tema claro, o fundo
   é visivelmente mais escuro que os cartões e as bordas de cartões,
   campos e chips têm pelo menos ~3:1, para os limites ficarem claros;
   estados desabilitados/esgotados usam cores próprias em vez de
@@ -338,6 +342,28 @@ reduzido e o drawable em outro, gerando piscada entre dois tamanhos
 `npx expo prebuild --platform android --clean` + build novo (o
 `expo run:android` sozinho não refaz o prebuild se `android/` já
 existe).
+
+### iOS
+
+O projeto está pronto para iOS no que depende de configuração (validado
+por prebuild iOS, sem aparelho Apple): `ios.bundleIdentifier`
+`com.vitrinefacil.app`, ícone nas três aparências do iOS
+(`ios.icon` no `app.json`: claro `assets/icon.png`, escuro
+`assets/ios-icon-dark.png` e tinted `assets/ios-icon-tinted.png`, todos
+1024×1024), splash clara/escura seguindo o dispositivo, permissões de
+câmera/fotos em português, esquema `whatsapp` liberado para o
+compartilhamento e `usesNonExemptEncryption: false` (o app só usa
+HTTPS padrão, o que evita a pergunta de export compliance no App
+Store Connect). O `expo-system-ui` faz o fundo raiz acompanhar o tema
+nas duas plataformas. Os perfis do `eas.json` já servem para iOS:
+`npx eas-cli@latest build -p ios --profile preview` (ou `production`).
+
+O que falta para testar/publicar no iOS depende de conta e aparelho:
+conta Apple Developer (US$ 99/ano), certificado/provisioning (o EAS
+gera na primeira build interativa), app criado no App Store Connect e
+um iPhone/iPad ou TestFlight para validar no aparelho (teclado,
+compartilhamento com foto no WhatsApp, câmera/galeria e splash).
+Nenhuma credencial Apple fica no repositório.
 
 Para instalar e testar no aparelho antes de publicar, gere o APK do
 perfil `preview`: `npx eas-cli@latest build -p android --profile preview`

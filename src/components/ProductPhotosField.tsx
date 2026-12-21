@@ -72,9 +72,9 @@ export function ProductPhotosField({
                 accessibilityLabel={`Remover foto ${index + 1} do produto`}
                 onPress={() => onRemove(photo)}
                 className="absolute -right-1 -top-1 min-h-[36px] min-w-[36px] items-center justify-center rounded-full"
-                style={{ backgroundColor: colors.danger }}
+                style={{ backgroundColor: colors.dangerBackground }}
               >
-                <X color="#FFFFFF" size={18} />
+                <X color={colors.onDanger} size={18} />
               </Pressable>
             </View>
           ))}
