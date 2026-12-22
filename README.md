@@ -598,3 +598,17 @@ usuário e a loja recém-criados.
   fora da análise (`sonar.exclusions`/`sonar.tests`) — teste não é
   código de produção e contava como 0% de cobertura. Fluxos com Supabase e
   gestos no aparelho continuam dependendo de teste manual.
+
+## Páginas públicas (Play Store)
+
+As páginas exigidas pelo Google Play — política de privacidade e exclusão
+de conta — ficam em `docs/privacidade.html` e `docs/excluir-conta.html` e
+são publicadas via GitHub Pages: no repositório, **Settings > Pages**,
+fonte na branch `main`, pasta `/docs`. As URLs resultantes, para colar no
+Play Console, são:
+
+- `https://rafaelsous.github.io/vitrine-facil/privacidade.html`
+- `https://rafaelsous.github.io/vitrine-facil/excluir-conta.html`
+
+Antes de publicar, substitua o marcador `[EMAIL-DE-CONTATO]` nas duas
+páginas pelo e-mail de contato do desenvolvedor.
