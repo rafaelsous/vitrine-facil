@@ -6,9 +6,7 @@
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#E9EEF5",
-    "assetBundlePatterns": [
-      "**/*"
-    ],
+    "assetBundlePatterns": ["**/*"],
     "android": {
       "package": "com.vitrinefacil.app",
       "adaptiveIcon": {
@@ -18,9 +16,7 @@
         "backgroundColor": "#5B21B6"
       },
       "softwareKeyboardLayoutMode": "resize",
-      "permissions": [
-        "android.permission.RECORD_AUDIO"
-      ]
+      "permissions": ["android.permission.RECORD_AUDIO"]
     },
     "ios": {
       "bundleIdentifier": "com.vitrinefacil.app",
@@ -63,13 +59,8 @@
       [
         "react-native-share",
         {
-          "android": [
-            "com.whatsapp",
-            "com.whatsapp.w4b"
-          ],
-          "ios": [
-            "whatsapp"
-          ]
+          "android": ["com.whatsapp", "com.whatsapp.w4b"],
+          "ios": ["whatsapp"]
         }
       ]
     ],
