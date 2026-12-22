@@ -21,8 +21,9 @@ import {
   isFiado,
   receivableStatus,
   saleBalance,
+  saleEditBlockedReason,
 } from "../lib/receivables";
-import { errorMessage, notifyError, notifySuccess } from "../lib/toast";
+import { errorMessage, notifyError, notifySuccess, notifyWarning } from "../lib/toast";
 import { customerStats, formatPhoneInput } from "../lib/customers";
 import { saleItemsSummary } from "../lib/saleCart";
 import { Chip } from "./Chip";
@@ -34,6 +35,7 @@ import { ActionLink } from "./ActionLink";
 import { Button } from "./Button";
 import { ProductThumbnail } from "./ProductThumbnail";
 import { ShareProductModal } from "./ShareProductModal";
+import { ToastViewport } from "./Toast";
 
 type ShellProps = {
   visible: boolean;
@@ -136,6 +138,9 @@ function DetailShell({
           </View>
         </View>
       </KeyboardAvoidingView>
+      {/* Toast dentro do modal: o da raiz fica atrás da janela nativa
+          do Modal e o aviso (ex.: erro ao registrar pagamento) some. */}
+      <ToastViewport isDark={isDark} />
     </Modal>
   );
 }
@@ -596,6 +601,9 @@ export function SaleDetailModal({
   const colors = getThemeColors(isDark);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [scrollToEndSignal, setScrollToEndSignal] = useState(0);
+  // Aviso persistente na tela (além do toast), para o motivo de não
+  // poder editar nunca depender só do toast sobre o modal.
+  const [editFeedback, setEditFeedback] = useState<string | null>(null);
   if (!sale) return null;
   const productName = product?.name ?? "Produto removido";
   const itemName = (productId: string) =>
@@ -626,7 +634,16 @@ export function SaleDetailModal({
       isDark={isDark}
       onClose={onClose}
       editLabel="Editar venda"
-      onEdit={() => onEdit(sale)}
+      onEdit={() => {
+        const blockedReason = saleEditBlockedReason(sale);
+        if (blockedReason) {
+          setEditFeedback(blockedReason);
+          setScrollToEndSignal((signal) => signal + 1);
+          notifyWarning(blockedReason);
+          return;
+        }
+        onEdit(sale);
+      }}
       deleteLabel="Excluir venda"
       onDelete={() => onDelete(sale)}
       scrollToEndSignal={scrollToEndSignal}
@@ -704,6 +721,20 @@ export function SaleDetailModal({
           {sale.quantity} un. do estoque. Editar ou excluir a venda ajusta os dois automaticamente.
         </Text>
       )}
+      {editFeedback ? (
+        <View
+          testID="sale-edit-feedback"
+          accessibilityRole="alert"
+          accessibilityLiveRegion="assertive"
+          className="mt-4 flex-row items-start gap-2 rounded-2xl border px-4 py-3"
+          style={{ backgroundColor: colors.selectedSurface, borderColor: colors.primaryText }}
+        >
+          <TriangleAlert color={colors.warning} size={22} />
+          <Text className="flex-1 text-base font-semibold" style={{ color: colors.text }}>
+            {editFeedback}
+          </Text>
+        </View>
+      ) : null}
     </DetailShell>
   );
 }

@@ -125,6 +125,7 @@ export type Sale = {
   quantity: number;
   total: number;
   payment: string;
+  /** Data da venda: ISO do banco na leitura; yyyy-MM-dd ao salvar. */
   date: string;
   clientRequestId?: string;
   /** Cliente da venda; null só em vendas antigas (legado). */
@@ -221,6 +222,7 @@ function getOperationErrorMessage(error: unknown, operation: string) {
     "selecione o cliente",
     "cliente selecionado",
     "vencimento do fiado",
+    "data da venda",
     "pagamentos registrados",
     "só vendas no fiado",
     "já está quitado",
@@ -283,7 +285,7 @@ type AppContextValue = {
   addStore: (name: string, logoUri?: string) => Promise<void>;
   switchStore: (id: string) => Promise<void>;
   addProduct: (p: ProductInput) => Promise<string | undefined>;
-  addSale: (s: Omit<Sale, "id" | "date">) => Promise<void>;
+  addSale: (s: Omit<Sale, "id">) => Promise<void>;
   addEntry: (e: Omit<FinanceEntry, "id" | "date">) => Promise<void>;
   deleteProduct: (id: string) => Promise<void>;
   updateProduct: (id: string, product: ProductInput) => Promise<string | undefined>;
@@ -291,7 +293,7 @@ type AppContextValue = {
   updateStoreLogo: (id: string, logoUri: string) => Promise<void>;
   updateEntry: (id: string, entry: Pick<FinanceEntry, "description" | "amount">) => Promise<void>;
   deleteEntry: (id: string) => Promise<void>;
-  updateSale: (id: string, sale: Omit<Sale, "id" | "date">) => Promise<void>;
+  updateSale: (id: string, sale: Omit<Sale, "id">) => Promise<void>;
   deleteSale: (id: string) => Promise<void>;
   addCustomer: (customer: Omit<Customer, "id">) => Promise<Customer>;
   updateCustomer: (id: string, customer: Omit<Customer, "id">) => Promise<void>;
@@ -1334,6 +1336,8 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             p_client_request_id: sale.clientRequestId ?? createRequestId(),
             p_customer_id: sale.customerId ?? null,
             p_due_date: sale.dueDate ?? null,
+            // Data da venda (yyyy-MM-dd); migration 0010.
+            p_sale_date: sale.date,
           });
           if (error) throw error;
           await refreshStore(activeStoreId);
@@ -1352,6 +1356,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             p_payment: sale.payment,
             p_customer_id: sale.customerId ?? null,
             p_due_date: sale.dueDate ?? null,
+            p_sale_date: sale.date,
           });
           if (error) throw error;
           await refreshStore(activeStoreId);

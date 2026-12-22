@@ -20,6 +20,7 @@ import { getThemeColors } from "../theme";
 import { Button } from "./Button";
 import { Field } from "./Field";
 import { ListPaginationFooter } from "./ListPaginationFooter";
+import { ToastViewport } from "./Toast";
 import { useIncrementalList } from "./useIncrementalList";
 
 type Props = {
@@ -275,6 +276,9 @@ export function CustomerPickerModal({
           )}
         </View>
       </KeyboardAvoidingView>
+      {/* Toast dentro do modal: sem ele, o aviso do cadastro rápido
+          (nome vazio ou erro ao salvar) fica atrás desta janela. */}
+      <ToastViewport isDark={isDark} />
     </Modal>
   );
 }

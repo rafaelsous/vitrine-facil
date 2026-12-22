@@ -98,7 +98,11 @@ function ToastCard({
   );
 }
 
-/** Pilha de toasts no topo da tela; renderizar uma vez, na raiz do app. */
+/**
+ * Pilha de toasts no topo da tela. Renderizar na raiz do app E dentro
+ * de cada Modal de tela cheia: o Modal é uma janela nativa separada e
+ * cobre o viewport da raiz, escondendo o aviso enquanto está aberto.
+ */
 export function ToastViewport({ isDark }: Readonly<{ isDark: boolean }>) {
   const insets = useSafeAreaInsets();
   const [toasts, setToasts] = useState<ToastItem[]>([]);

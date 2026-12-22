@@ -4,6 +4,8 @@ import { Button } from "../components/Button";
 import { Chip } from "../components/Chip";
 import { DateField, formatDateBR } from "../components/DateField";
 import { ToastViewport } from "../components/Toast";
+import { SaleDetailModal } from "../components/DetailModals";
+import type { Sale } from "../store/AppStore";
 import { notifyError, notifySuccess, notifyWarning } from "../lib/toast";
 import { themeColors } from "../theme";
 
@@ -94,13 +96,40 @@ describe("DateField", () => {
     expect(formatDateBR(new Date(2026, 0, 31))).toBe("31/01/2026");
   });
 
-  it("mostra a data e abre o calendário ao tocar", async () => {
+  it("mostra a data e abre o calendário próprio ao tocar", async () => {
+    const onChange = jest.fn();
     await render(
-      <DateField label="Data inicial" value={new Date(2026, 11, 1)} onChange={jest.fn()} />,
+      <DateField label="Data inicial" value={new Date(2026, 11, 1)} onChange={onChange} />,
     );
     const field = screen.getByText("01/12/2026", { includeHiddenElements: true });
     await fireEvent.press(field);
-    expect(screen.getByTestId("date-time-picker")).toBeTruthy();
+    expect(screen.getByTestId("app-calendar", { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.getByLabelText("dezembro de 2026", { includeHiddenElements: true })).toBeTruthy();
+    await fireEvent.press(
+      screen.getByLabelText(/terça-feira, 22 de dezembro de 2026/, {
+        includeHiddenElements: true,
+      }),
+    );
+    expect(onChange).toHaveBeenCalledWith(new Date(2026, 11, 22));
+  });
+
+  it("desabilita dias depois do máximo (data da venda sem futuro)", async () => {
+    const onChange = jest.fn();
+    await render(
+      <DateField
+        label="Data da venda"
+        value={new Date(2026, 11, 22)}
+        maximumDate={new Date(2026, 11, 22)}
+        onChange={onChange}
+      />,
+    );
+    await fireEvent.press(screen.getByText("22/12/2026", { includeHiddenElements: true }));
+    const future = screen.getByLabelText("quarta-feira, 23 de dezembro de 2026, indisponível", {
+      includeHiddenElements: true,
+    });
+    expect(future.props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(future);
+    expect(onChange).not.toHaveBeenCalled();
   });
 });
 
@@ -151,5 +180,52 @@ describe("contraste do tema claro (WCAG AA)", () => {
   it("texto sobre o botão primário e desabilitado têm pelo menos 4,5:1", async () => {
     expect(contrast(light.onPrimary, light.primary)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(light.disabledText, light.disabledBackground)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe("SaleDetailModal", () => {
+  it("editar venda com pagamento mostra aviso na tela e não abre edição", async () => {
+    const onEdit = jest.fn();
+    const sale: Sale = {
+      id: "venda-1",
+      items: [
+        {
+          productId: "produto-1",
+          variantId: null,
+          variantLabel: null,
+          quantity: 1,
+          unitPrice: 189.9,
+          total: 189.9,
+        },
+      ],
+      productId: "produto-1",
+      quantity: 1,
+      total: 189.9,
+      payment: "Fiado",
+      date: "2026-12-22T12:00:00.000Z",
+      customerId: "cliente-1",
+      dueDate: "2027-01-29",
+      amountPaid: 80,
+      payments: [{ id: "pag-1", amount: 80, method: "Pix", paidAt: "2026-12-22T12:00:00.000Z" }],
+    };
+    await render(
+      <SaleDetailModal
+        sale={sale}
+        isDark={false}
+        onClose={jest.fn()}
+        onEdit={onEdit}
+        onDelete={jest.fn()}
+        onRegisterPayment={jest.fn(async () => 109.9)}
+      />,
+    );
+    await fireEvent.press(screen.getByLabelText("Editar venda", { includeHiddenElements: true }));
+    expect(onEdit).not.toHaveBeenCalled();
+    expect(screen.getByTestId("sale-edit-feedback", { includeHiddenElements: true })).toBeTruthy();
+    // Banner na tela + toast: o motivo não depende de um só caminho.
+    expect(
+      screen.getAllByText(/já tem pagamentos registrados e não pode ser editada/, {
+        includeHiddenElements: true,
+      }).length,
+    ).toBeGreaterThanOrEqual(2);
   });
 });

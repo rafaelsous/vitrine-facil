@@ -4,6 +4,7 @@ import {
   isOverdue,
   receivableStatus,
   saleBalance,
+  saleEditBlockedReason,
   summarizeReceivables,
 } from "../lib/receivables";
 import { customerStats, formatPhoneInput } from "../lib/customers";
@@ -114,5 +115,17 @@ describe("clientes: telefone e histórico", () => {
       totalPurchased: 0,
       topCategory: undefined,
     });
+  });
+});
+
+describe("edição de venda com pagamentos", () => {
+  it("sem pagamentos, edição liberada", () => {
+    expect(saleEditBlockedReason({ payments: [] })).toBeNull();
+  });
+
+  it("com pagamento registrado, bloqueia com explicação em português", () => {
+    const reason = saleEditBlockedReason({ payments: [{ id: "p1" }] });
+    expect(reason).toContain("pagamentos registrados");
+    expect(reason).toContain("exclua a venda e registre novamente");
   });
 });

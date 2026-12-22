@@ -28,7 +28,17 @@ import { DateField } from "./DateField";
 import { ProductThumbnail } from "./ProductThumbnail";
 import { CustomerPickerModal } from "./CustomerPickerModal";
 import { ListPaginationFooter } from "./ListPaginationFooter";
+import { ToastViewport } from "./Toast";
 import { useIncrementalList } from "./useIncrementalList";
+import {
+  dueDateError,
+  parseISODate,
+  saleDateError,
+  startOfDay,
+  suggestedDueDate,
+  toISODate,
+  todayStart,
+} from "../lib/calendar";
 import { createRequestId } from "../lib/id";
 import {
   addCartItem,
@@ -45,13 +55,6 @@ import { Product, Sale, useApp } from "../store/AppStore";
 import { getThemeColors } from "../theme";
 
 const PAYMENT_METHODS = ["Pix", "Dinheiro", "Cartão", "Fiado"];
-
-/** Date local -> yyyy-MM-dd (coluna date do banco, sem fuso). */
-function toISODate(date: Date): string {
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}`;
-}
 
 /** Estoque devolvido pela venda em edição, por produto+tamanho. */
 function restoredStockMap(editingSale: Sale | null): Map<string, number> {
@@ -274,11 +277,13 @@ type SaleFormFieldsProps = {
   productsById: Map<string, Product>;
   restored: Map<string, number>;
   customerName?: string;
+  saleDate: Date;
   payment: string;
   dueDate: Date | null;
   isDark: boolean;
   onChangeCart: (cart: CartItem[]) => void;
   onPickCustomer: () => void;
+  onChangeSaleDate: (date: Date) => void;
   onChangePayment: (method: string) => void;
   onChangeDueDate: (date: Date | null) => void;
 };
@@ -286,8 +291,17 @@ type SaleFormFieldsProps = {
 /** Campos abaixo da lista: itens do carrinho, cliente e pagamento. */
 function SaleFormFields(props: Readonly<SaleFormFieldsProps>) {
   const colors = getThemeColors(props.isDark);
-  const { productList, cart, productsById, restored, customerName, payment, dueDate, isDark } =
-    props;
+  const {
+    productList,
+    cart,
+    productsById,
+    restored,
+    customerName,
+    saleDate,
+    payment,
+    dueDate,
+    isDark,
+  } = props;
   const isFiadoPayment = payment === "Fiado";
   return (
     <View>
@@ -338,6 +352,16 @@ function SaleFormFields(props: Readonly<SaleFormFieldsProps>) {
           );
         })
       )}
+      <View className="mt-5 flex-row">
+        <DateField
+          label="Data da venda"
+          value={saleDate}
+          maximumDate={todayStart()}
+          onChange={(date) => {
+            if (date) props.onChangeSaleDate(date);
+          }}
+        />
+      </View>
       <Text className="mb-1 mt-5 text-base font-semibold" style={{ color: colors.text }}>
         Cliente
       </Text>
@@ -380,6 +404,7 @@ function SaleFormFields(props: Readonly<SaleFormFieldsProps>) {
           <DateField
             label="Vencimento do fiado"
             value={dueDate}
+            minimumDate={todayStart()}
             onChange={props.onChangeDueDate}
             placeholder="Selecionar vencimento"
           />
@@ -459,12 +484,6 @@ function SaleFormHeader({
   );
 }
 
-function suggestedDueDate(): Date {
-  const suggested = new Date();
-  suggested.setDate(suggested.getDate() + 30);
-  return new Date(suggested.getFullYear(), suggested.getMonth(), suggested.getDate());
-}
-
 function saleSuccessMessage(params: {
   editing: boolean;
   isFiadoPayment: boolean;
@@ -483,7 +502,7 @@ function SaleFormFooterBar({
   unitCount,
   total,
   editing,
-  canSave,
+  feedback,
   saving,
   isDark,
   onConfirm,
@@ -493,7 +512,8 @@ function SaleFormFooterBar({
   unitCount: number;
   total: number;
   editing: boolean;
-  canSave: boolean;
+  /** Aviso/erro da última tentativa, visível na própria tela. */
+  feedback: string | null;
   saving: boolean;
   isDark: boolean;
   onConfirm: () => void;
@@ -529,11 +549,28 @@ function SaleFormFooterBar({
           {money(total)}
         </Text>
       </View>
+      {feedback ? (
+        <View
+          testID="sale-form-feedback"
+          accessibilityRole="alert"
+          accessibilityLiveRegion="assertive"
+          className="mb-3 flex-row items-start gap-2 rounded-2xl border px-4 py-3"
+          style={{ backgroundColor: colors.selectedSurface, borderColor: colors.primaryText }}
+        >
+          <TriangleAlert color={colors.warning} size={22} />
+          <Text className="flex-1 text-base font-semibold" style={{ color: colors.text }}>
+            {feedback}
+          </Text>
+        </View>
+      ) : null}
       <View className="gap-3">
+        {/* Sem disabled por canSave: botão desabilitado não recebe o
+            toque e a usuária fica sem saber o que falta. Tocar com
+            algo faltando mostra o motivo no aviso acima. */}
         <Button
           label={editing ? "Salvar edição" : "Confirmar venda"}
           onPress={onConfirm}
-          disabled={!canSave || saving}
+          disabled={saving}
           loading={saving}
         />
         <Button label="Cancelar" onPress={onCancel} secondary />
@@ -574,13 +611,18 @@ function cartCanSave(params: {
   productsById: Map<string, Product>;
   restored: Map<string, number>;
   customerId?: string;
+  saleDate: Date;
   isFiadoPayment: boolean;
   dueDate: Date | null;
+  originalDueDate?: Date | null;
   total: number;
 }): boolean {
   const { cart, productsById, restored } = params;
   if (cart.length === 0 || !params.customerId || params.total <= 0) return false;
-  if (params.isFiadoPayment && !params.dueDate) return false;
+  if (saleDateError(params.saleDate)) return false;
+  if (params.isFiadoPayment && dueDateError(params.dueDate, todayStart(), params.originalDueDate)) {
+    return false;
+  }
   return cart.every((item, index) => {
     const product = productsById.get(item.productId);
     if (!product) return false;
@@ -598,13 +640,18 @@ function cartCanSave(params: {
 function saveWarningMessage(params: {
   cartLength: number;
   customerId?: string;
+  saleDate: Date;
   isFiadoPayment: boolean;
   dueDate: Date | null;
+  originalDueDate?: Date | null;
 }): string {
   if (params.cartLength === 0) return "Adicione pelo menos um produto à venda.";
   if (!params.customerId) return "Selecione o cliente da venda.";
-  if (params.isFiadoPayment && !params.dueDate) {
-    return "Informe a data de vencimento do fiado.";
+  const saleError = saleDateError(params.saleDate);
+  if (saleError) return saleError;
+  if (params.isFiadoPayment) {
+    const dueError = dueDateError(params.dueDate, todayStart(), params.originalDueDate);
+    if (dueError) return dueError;
   }
   return "Confira os itens da venda: algum produto está sem estoque suficiente.";
 }
@@ -635,9 +682,13 @@ export function SaleFormModal({
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("Todas");
   const [customerId, setCustomerId] = useState<string>();
+  const [saleDate, setSaleDate] = useState<Date>(() => todayStart());
   const [dueDate, setDueDate] = useState<Date | null>(null);
   const [customerPickerOpen, setCustomerPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Feedback persistente na tela (além do toast): se o toast ficar
+  // atrás de algum modal no aparelho, o motivo continua visível aqui.
+  const [feedback, setFeedback] = useState<string | null>(null);
   // Identifica esta tentativa de venda: se o toque/retry repetir, o
   // banco reconhece e não duplica venda, estoque nem receita.
   const [saleRequestId, setSaleRequestId] = useState(createRequestId);
@@ -653,12 +704,15 @@ export function SaleFormModal({
       setQuery("");
       setCategory("Todas");
       setCustomerPickerOpen(false);
+      setFeedback(null);
       setCart(initialCart(editingSale));
       setPayment(
         editingSale && PAYMENT_METHODS.includes(editingSale.payment) ? editingSale.payment : "Pix",
       );
       setCustomerId(editingSale?.customerId ?? undefined);
-      setDueDate(editingSale?.dueDate ? new Date(`${editingSale.dueDate}T00:00:00`) : null);
+      // Edição pré-carrega a data da venda; nova venda nasce hoje.
+      setSaleDate(editingSale ? startOfDay(new Date(editingSale.date)) : todayStart());
+      setDueDate(parseISODate(editingSale?.dueDate));
     }
   }
 
@@ -679,19 +733,25 @@ export function SaleFormModal({
   const total = cartTotal(cart);
   const selectedCustomer = customers.find((customer) => customer.id === customerId);
   const isFiadoPayment = payment === "Fiado";
+  // Vencimento original: manter um fiado antigo já vencido sem trocar
+  // a data continua permitido na edição (ver dueDateError).
+  const originalDueDate = parseISODate(editingSale?.dueDate);
   const canSave = cartCanSave({
     cart,
     productsById,
     restored,
     customerId,
+    saleDate,
     isFiadoPayment,
     dueDate,
+    originalDueDate,
     total,
   });
 
   const changePayment = (method: string) => {
+    setFeedback(null);
     setPayment(method);
-    if (method === "Fiado" && !dueDate) setDueDate(suggestedDueDate());
+    if (method === "Fiado" && !dueDate) setDueDate(suggestedDueDate(saleDate));
   };
 
   /** Toque no produto: adiciona 1 un. (1º tamanho com estoque, se houver). */
@@ -769,11 +829,19 @@ export function SaleFormModal({
 
   const save = async () => {
     if (!canSave) {
-      notifyWarning(
-        saveWarningMessage({ cartLength: cart.length, customerId, isFiadoPayment, dueDate }),
-      );
+      const message = saveWarningMessage({
+        cartLength: cart.length,
+        customerId,
+        saleDate,
+        isFiadoPayment,
+        dueDate,
+        originalDueDate,
+      });
+      setFeedback(message);
+      notifyWarning(message);
       return;
     }
+    setFeedback(null);
     const first = cart[0];
     const sale = {
       items: cart.map((item) => ({
@@ -790,6 +858,7 @@ export function SaleFormModal({
       quantity: cartQuantity(cart),
       total,
       payment,
+      date: toISODate(saleDate),
       clientRequestId: saleRequestId,
       customerId: customerId ?? null,
       dueDate: isFiadoPayment && dueDate ? toISODate(dueDate) : null,
@@ -810,14 +879,12 @@ export function SaleFormModal({
       );
       onSaved();
     } catch (error) {
-      notifyError(
-        errorMessage(
-          error,
-          editingSale
-            ? "Não foi possível atualizar a venda."
-            : "Não foi possível registrar a venda.",
-        ),
+      const message = errorMessage(
+        error,
+        editingSale ? "Não foi possível atualizar a venda." : "Não foi possível registrar a venda.",
       );
+      setFeedback(message);
+      notifyError(message);
     } finally {
       setSaving(false);
     }
@@ -912,13 +979,24 @@ export function SaleFormModal({
               productsById={productsById}
               restored={restored}
               customerName={selectedCustomer?.name}
+              saleDate={saleDate}
               payment={payment}
               dueDate={dueDate}
               isDark={isDark}
-              onChangeCart={setCart}
+              onChangeCart={(nextCart) => {
+                setFeedback(null);
+                setCart(nextCart);
+              }}
               onPickCustomer={() => setCustomerPickerOpen(true)}
+              onChangeSaleDate={(date) => {
+                setFeedback(null);
+                setSaleDate(date);
+              }}
               onChangePayment={changePayment}
-              onChangeDueDate={setDueDate}
+              onChangeDueDate={(date) => {
+                setFeedback(null);
+                setDueDate(date);
+              }}
             />
           }
         />
@@ -929,7 +1007,7 @@ export function SaleFormModal({
           unitCount={cartQuantity(cart)}
           total={total}
           editing={Boolean(editingSale)}
-          canSave={canSave}
+          feedback={feedback}
           saving={saving}
           isDark={isDark}
           onConfirm={() => void save()}
@@ -943,12 +1021,18 @@ export function SaleFormModal({
           isDark={isDark}
           onClose={() => setCustomerPickerOpen(false)}
           onPick={(customer) => {
+            setFeedback(null);
             setCustomerId(customer.id);
             setCustomerPickerOpen(false);
+            setFeedback(null);
           }}
           onQuickAdd={addCustomer}
         />
       </KeyboardAvoidingView>
+      {/* Toast dentro do modal: o da raiz fica atrás da janela nativa
+          do Modal, então erro ao salvar a venda não aparecia e a tela
+          parecia travar aberta sem explicação. */}
+      <ToastViewport isDark={isDark} />
     </Modal>
   );
 }

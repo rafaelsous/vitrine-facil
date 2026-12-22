@@ -10,6 +10,17 @@ export type ReceivableSale = {
 
 export type ReceivableStatus = "pago" | "a-receber" | "parcial" | "vencido";
 
+/**
+ * Motivo pelo qual a venda não pode ser editada, ou null se pode.
+ * Venda com pagamentos registrados (fiado parcial/total) é bloqueada
+ * também no banco (update_sale_items); a UI usa isto para explicar
+ * antes de abrir o formulário, em vez de deixar salvar e falhar.
+ */
+export function saleEditBlockedReason(sale: { payments: readonly unknown[] }): string | null {
+  if (sale.payments.length === 0) return null;
+  return "Esta venda já tem pagamentos registrados e não pode ser editada. Para corrigir, exclua a venda e registre novamente.";
+}
+
 export function isFiado(sale: Pick<ReceivableSale, "payment">): boolean {
   return sale.payment.trim().toLowerCase() === "fiado";
 }

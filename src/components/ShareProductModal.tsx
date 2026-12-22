@@ -8,6 +8,7 @@ import { errorMessage, notifyError, notifyWarning } from "../lib/toast";
 import type { Product } from "../store/AppStore";
 import { getThemeColors } from "../theme";
 import { Button } from "./Button";
+import { ToastViewport } from "./Toast";
 
 type Props = {
   product: Product;
@@ -133,6 +134,9 @@ export function ShareProductModal({ product, isDark, onClose }: Readonly<Props>)
           </View>
         </View>
       </KeyboardAvoidingView>
+      {/* Toast dentro do modal: sem ele, o erro ao abrir o WhatsApp
+          aparece atrás desta janela e expira sem ser visto. */}
+      <ToastViewport isDark={isDark} />
     </Modal>
   );
 }

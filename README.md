@@ -63,11 +63,19 @@ validada com uma loja real como caso-piloto.
   ajustar a quantidade com botões −/+ e remover itens — uma venda pode
   ter **vários produtos**. Também pede **cliente obrigatório em toda
   venda** (com busca e cadastro rápido sem sair da venda, para manter o
-  histórico de compras), forma de pagamento (Pix, Dinheiro, Cartão ou
-  Fiado) e total sempre visível no rodapé. Ao confirmar, volta para a
-  listagem já mostrando a nova venda no topo; editar uma venda abre a
-  mesma tela preenchida. No **fiado**, a venda pede a **data de vencimento**
-  (padrão +30 dias) e **não lança receita na hora**: nos detalhes da
+  histórico de compras), **data da venda** (padrão hoje, sem data
+  futura — dá para lançar uma venda antiga esquecida, e o lançamento
+  financeiro acompanha esse dia, então Home e Financeiro refletem o
+  mês da venda; a lista ordena pela data da venda), forma de pagamento
+  (Pix, Dinheiro, Cartão ou Fiado) e total sempre visível no rodapé. Ao
+  confirmar, volta para a listagem já mostrando a nova venda no topo
+  (venda com data antiga entra na posição dela na lista); editar uma
+  venda abre a mesma tela preenchida, inclusive a data. No **fiado**, a
+  venda pede a **data de vencimento** (padrão +30 dias da data da
+  venda, nunca antes de hoje; vencimento no passado é recusado no app
+  e no banco — na edição de um fiado antigo já vencido, manter o
+  vencimento original é permitido, trocar para outra data passada
+  não) e **não lança receita na hora**: nos detalhes da
   venda dá para **registrar pagamento parcial ou total**, e cada
   pagamento lança a receita no Financeiro e baixa o saldo. Nas demais
   formas, a receita entra na hora. Tocar numa venda abre a **tela de
@@ -75,7 +83,10 @@ validada com uma loja real como caso-piloto.
   unitário, pagamento, data/hora, total e, no fiado, vencimento, já pago,
   saldo e pagamentos, com a lista de itens da venda), onde ficam editar,
   excluir e registrar pagamento.
-  Venda com pagamentos registrados não pode ser editada. Registrar uma
+  Venda com pagamentos registrados não pode ser editada: tocar em
+  "Editar venda" nesses casos mostra o motivo em vez de abrir o
+  formulário, e erro ao salvar uma venda aparece em aviso na própria
+  tela do formulário, que continua aberta para corrigir. Registrar uma
   venda baixa o estoque automaticamente. Vendas antigas sem cliente
   aparecem como "Sem cliente"; ao editá-las, é preciso selecionar um.
 - **Rede lenta/dados móveis**: o login e a abertura do app não esperam
@@ -86,8 +97,8 @@ validada com uma loja real como caso-piloto.
   requisições têm timeout (25s; 120s para upload no Storage) com
   mensagem de conexão em português, em vez de travar para sempre.
 - **Financeiro**: saldo, entradas e saídas do mês, filtros cumulativos
-  por período (data inicial e final em dd/MM/yyyy, com calendário nativo
-  do `@react-native-community/datetimepicker`, só data sem hora) e por
+  por período (data inicial e final em dd/MM/yyyy, com o calendário
+  próprio do app, só data sem hora) e por
   tipo de movimentação (Entradas/Saídas; nenhum marcado traz os dois
   tipos, sempre respeitando o período) — a lista mostra só o que
   coincide com os filtros ativos e um rodapé "Resumo dos resultados"
@@ -99,8 +110,21 @@ validada com uma loja real como caso-piloto.
   validação com erro no próprio campo, notificações toast próprias e
   popup de confirmação próprio (`src/components/ConfirmDialog.tsx`, no
   lugar do alerta nativo do Android, seguindo o tema claro/escuro),
-  (`src/components/Toast.tsx`, seguindo o tema claro/escuro, com ícone e
-  cor por tipo: sucesso, informação, atenção e erro) e valores no
+  calendário próprio (`src/components/DateField.tsx` +
+  `src/lib/calendar.ts`, sem biblioteca nativa: folha em formato de
+  cartão na raiz seguindo o tema claro/escuro, em português, data
+  selecionada em destaque no topo, hoje com anel e ponto, dia escolhido
+  preenchido na cor da marca e dias fora do intervalo desabilitados —
+  usado na data da venda, no vencimento do fiado e nos filtros do
+  Financeiro). Ao salvar uma venda, o botão nunca fica mudo: se algo
+  impede salvar (item, cliente, data ou estoque) ou o servidor recusa,
+  o motivo aparece em aviso fixo na própria tela, além do toast; o
+  mesmo vale ao tentar editar venda com pagamento registrado. Os
+  toasts (`src/components/Toast.tsx`, seguindo o tema claro/escuro, com
+  ícone e cor por tipo: sucesso, informação, atenção e erro) são
+  renderizados também dentro dos modais de tela cheia (venda, detalhes,
+  seleção de cliente, compartilhamento no WhatsApp e calendário),
+  porque o modal é uma janela nativa que cobre o toast da raiz. Valores no
   formato brasileiro
   (ex.: `1.234,56`).
 
@@ -153,7 +177,7 @@ src/
   store/AppStore.tsx     Estado global e operações com o Supabase
   theme.ts               Tokens de cor dos temas claro/escuro
 supabase/
-  migrations/            Schema, policies e funções do banco (0001 a 0009)
+  migrations/            Schema, policies e funções do banco (0001 a 0010)
   seed.sql               Dados de demonstração (somente desenvolvimento)
 ```
 
@@ -180,7 +204,17 @@ No SQL Editor do seu projeto Supabase, execute as migrations **nesta ordem**:
 | 7     | `0007_product_photos_policy_fix.sql` | Corrige as policies de insert das fotos (upload recusado por RLS)                  |
 | 8     | `0008_customers_and_receivables.sql` | Clientes, cliente obrigatório na venda, fiado com vencimento e pagamentos parciais |
 | 9     | `0009_multi_item_sales.sql`          | Venda com vários produtos: RPCs `create_sale_items`/`update_sale_items`            |
+| 10    | `0010_sale_date_and_due_date.sql`    | Data da venda informável e vencimento do fiado sem data passada                    |
 
+A migration `0010` (data da venda informável e vencimento sem
+passado) deve ser aplicada **junto com a versão nova do app, na mesma
+janela, sem venda real no meio** (`db push` ou SQL Editor +
+`migration repair`): o app novo envia `p_sale_date` às RPCs de venda
+e sem a migration salvar venda falha. As RPCs novas substituem as da
+`0009` com o parâmetro opcional (default `null`), então o app antigo
+continua registrando venda com a data de hoje até a troca. A data da
+venda fica em `sales.date` e no lançamento financeiro vinculado;
+pagamento de fiado continua lançando receita na data do recebimento.
 A migration `0009` (venda com vários produtos) deve ser aplicada
 **junto com a versão nova do app, na mesma janela**: o app novo registra
 vendas pelas RPCs `create_sale_items`/`update_sale_items` e sem a
@@ -417,7 +451,7 @@ evita esse problema.
   Expo Go e derruba o app na abertura; atualize para a versão com
   carregamento tardio (no Expo Go o compartilhamento cai para a folha do
   sistema, só com texto). Nos demais casos, confirme que as migrations
-  0001–0009 foram aplicadas, que o `.env` está preenchido e reinicie com
+  0001–0010 foram aplicadas, que o `.env` está preenchido e reinicie com
   `npx expo start -c`.
 - **“O aplicativo ainda não foi conectado ao servidor”**: faltam as
   variáveis `EXPO_PUBLIC_SUPABASE_URL`/`EXPO_PUBLIC_SUPABASE_KEY` no `.env`.
@@ -574,7 +608,8 @@ usuário e a loja recém-criados.
   Library) cobrem formatação/validação de valores, formulário de produto,
   estoque baixo/esgotado, filtro financeiro por período, e-mail, toast,
   compartilhamento no WhatsApp, clientes/fiado, busca de clientes,
-  carrinho de venda com vários itens, id de requisição, seleção/câmera
+  carrinho de venda com vários itens, calendário próprio e validações
+  de data da venda/vencimento, id de requisição, seleção/câmera
   de fotos do produto e logo da loja (módulos do Expo mockados),
   componentes básicos e contraste dos temas claro e escuro; o CI
   (`.github/workflows/ci.yml`) roda typecheck, lint, Sonar, Prettier e
