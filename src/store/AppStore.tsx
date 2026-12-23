@@ -753,6 +753,81 @@ async function syncCatalogAfterProductSave(
   }
 }
 
+/**
+ * Salva o produto (criar com productId null, editar com o id) e tudo
+ * que acompanha o salvamento: visibilidade no catálogo, códigos de
+ * barras, fotos e cópias públicas. Falha nessas etapas vira aviso
+ * combinado — o produto já salvou e não pode ser cadastrado de novo
+ * por causa delas. Retorna undefined sem aviso (ou sem id devolvido
+ * pela RPC ao criar, caso em que nada mais é tentado).
+ */
+async function saveProductWithWarnings(
+  storeId: string,
+  productId: string | null,
+  product: ProductInput,
+  catalogEnabled: boolean,
+  refresh: (storeId: string) => Promise<void>,
+): Promise<string | undefined> {
+  const { data: savedProductId, error } = await supabase.rpc("save_product", {
+    p_store_id: storeId,
+    p_product_id: productId,
+    p_name: product.name,
+    p_category: product.category,
+    p_price: product.price,
+    p_cost: product.cost,
+    p_stock: product.stock,
+    p_low_stock_at: product.lowStockAt,
+    p_color: product.color ?? null,
+    p_variants: product.variants.map((variant) => ({
+      label: variant.label,
+      stock: variant.stock,
+    })),
+  });
+  if (error) throw error;
+  const savedId = productId ?? savedProductId;
+  if (!savedId) return undefined;
+  const visibilityWarning = await saveProductCatalogVisibility(
+    storeId,
+    savedId,
+    product.visibleInCatalog,
+  );
+  const barcodeWarning = await saveProductBarcodes(storeId, savedId, product);
+  const photoWarning = await syncProductPhotos(storeId, savedId, product.photoChanges);
+  const catalogWarning = await syncCatalogAfterProductSave(
+    storeId,
+    savedId,
+    product.visibleInCatalog,
+    catalogEnabled,
+    visibilityWarning,
+  );
+  await refresh(storeId);
+  return combineWarnings(visibilityWarning, barcodeWarning, photoWarning, catalogWarning);
+}
+
+/** Itens da venda no formato das RPCs create_sale_items/update_sale_items. */
+function saleItemsPayload(sale: Pick<Sale, "items">) {
+  return sale.items.map((item) => ({
+    product_id: item.productId,
+    variant_id: item.variantId ?? null,
+    quantity: item.quantity,
+    unit_price: item.unitPrice,
+  }));
+}
+
+/** Cliente no formato da tabela customers (insert e update iguais). */
+function customerPayload(customer: Omit<Customer, "id">) {
+  return {
+    name: customer.name.trim(),
+    phone: customer.phone?.trim() || null,
+    notes: customer.notes?.trim() || null,
+  };
+}
+
+/** Update/delete de cliente sem linha afetada: não é desta loja. */
+function assertCustomerFound(rows: readonly unknown[] | null) {
+  if (!rows?.length) throw new Error("Cliente não encontrado nesta loja.");
+}
+
 /** Valida a configuração do catálogo antes de gravar (erro em português). */
 function validateCatalogSettings(settings: CatalogSettings): {
   slug: string;
@@ -1715,45 +1790,15 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       addProduct: (product) =>
         withProcessing("Salvando produto...", async () => {
           if (!activeStoreId) return undefined;
-          const { data: productId, error } = await supabase.rpc("save_product", {
-            p_store_id: activeStoreId,
-            p_product_id: null,
-            p_name: product.name,
-            p_category: product.category,
-            p_price: product.price,
-            p_cost: product.cost,
-            p_stock: product.stock,
-            p_low_stock_at: product.lowStockAt,
-            p_color: product.color ?? null,
-            p_variants: product.variants.map((variant) => ({
-              label: variant.label,
-              stock: variant.stock,
-            })),
-          });
-          if (error) throw error;
-          if (!productId) return undefined;
-          const visibilityWarning = await saveProductCatalogVisibility(
-            activeStoreId,
-            productId,
-            product.visibleInCatalog,
-          );
-          const barcodeWarning = await saveProductBarcodes(activeStoreId, productId, product);
-          const photoWarning = await syncProductPhotos(
-            activeStoreId,
-            productId,
-            product.photoChanges,
-          );
           const catalogEnabled =
             stores.find((store) => store.id === activeStoreId)?.catalogEnabled === true;
-          const catalogWarning = await syncCatalogAfterProductSave(
+          return saveProductWithWarnings(
             activeStoreId,
-            productId,
-            product.visibleInCatalog,
+            null,
+            product,
             catalogEnabled,
-            visibilityWarning,
+            refreshStore,
           );
-          await refreshStore(activeStoreId);
-          return combineWarnings(visibilityWarning, barcodeWarning, photoWarning, catalogWarning);
         }),
       deleteProduct: (productId) =>
         withProcessing("Excluindo produto...", async () => {
@@ -1795,44 +1840,15 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       updateProduct: (productId, product) =>
         withProcessing("Atualizando produto...", async () => {
           if (!activeStoreId) return undefined;
-          const { error } = await supabase.rpc("save_product", {
-            p_store_id: activeStoreId,
-            p_product_id: productId,
-            p_name: product.name,
-            p_category: product.category,
-            p_price: product.price,
-            p_cost: product.cost,
-            p_stock: product.stock,
-            p_low_stock_at: product.lowStockAt,
-            p_color: product.color ?? null,
-            p_variants: product.variants.map((variant) => ({
-              label: variant.label,
-              stock: variant.stock,
-            })),
-          });
-          if (error) throw error;
-          const visibilityWarning = await saveProductCatalogVisibility(
-            activeStoreId,
-            productId,
-            product.visibleInCatalog,
-          );
-          const barcodeWarning = await saveProductBarcodes(activeStoreId, productId, product);
-          const photoWarning = await syncProductPhotos(
-            activeStoreId,
-            productId,
-            product.photoChanges,
-          );
           const catalogEnabled =
             stores.find((store) => store.id === activeStoreId)?.catalogEnabled === true;
-          const catalogWarning = await syncCatalogAfterProductSave(
+          return saveProductWithWarnings(
             activeStoreId,
             productId,
-            product.visibleInCatalog,
+            product,
             catalogEnabled,
-            visibilityWarning,
+            refreshStore,
           );
-          await refreshStore(activeStoreId);
-          return combineWarnings(visibilityWarning, barcodeWarning, photoWarning, catalogWarning);
         }),
       updateStoreName: (storeId, name) =>
         withProcessing("Atualizando loja...", async () => {
@@ -1947,12 +1963,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
           if (!activeStoreId || !currentUser) return;
           const { error } = await supabase.rpc("create_sale_items", {
             p_store_id: activeStoreId,
-            p_items: sale.items.map((item) => ({
-              product_id: item.productId,
-              variant_id: item.variantId ?? null,
-              quantity: item.quantity,
-              unit_price: item.unitPrice,
-            })),
+            p_items: saleItemsPayload(sale),
             p_payment: sale.payment,
             p_client_request_id: sale.clientRequestId ?? createRequestId(),
             p_customer_id: sale.customerId ?? null,
@@ -1968,12 +1979,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
           if (!activeStoreId) return;
           const { error } = await supabase.rpc("update_sale_items", {
             p_sale_id: saleId,
-            p_items: sale.items.map((item) => ({
-              product_id: item.productId,
-              variant_id: item.variantId ?? null,
-              quantity: item.quantity,
-              unit_price: item.unitPrice,
-            })),
+            p_items: saleItemsPayload(sale),
             p_payment: sale.payment,
             p_customer_id: sale.customerId ?? null,
             p_due_date: sale.dueDate ?? null,
@@ -1994,12 +2000,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
           if (!activeStoreId) throw new Error("Nenhuma loja ativa.");
           const { data, error } = await supabase
             .from("customers")
-            .insert({
-              store_id: activeStoreId,
-              name: customer.name.trim(),
-              phone: customer.phone?.trim() || null,
-              notes: customer.notes?.trim() || null,
-            })
+            .insert({ store_id: activeStoreId, ...customerPayload(customer) })
             .select("id, name, phone, notes")
             .single();
           if (error) throw error;
@@ -2010,16 +2011,12 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         withProcessing("Atualizando cliente...", async () => {
           const { data, error } = await supabase
             .from("customers")
-            .update({
-              name: customer.name.trim(),
-              phone: customer.phone?.trim() || null,
-              notes: customer.notes?.trim() || null,
-            })
+            .update(customerPayload(customer))
             .eq("id", customerId)
             .eq("store_id", activeStoreId ?? "")
             .select("id");
           if (error) throw error;
-          if (!data?.length) throw new Error("Cliente não encontrado nesta loja.");
+          assertCustomerFound(data);
           if (activeStoreId) await refreshStore(activeStoreId);
         }),
       deleteCustomer: (customerId) =>
@@ -2031,7 +2028,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             .eq("store_id", activeStoreId ?? "")
             .select("id");
           if (error) throw error;
-          if (!data?.length) throw new Error("Cliente não encontrado nesta loja.");
+          assertCustomerFound(data);
           if (activeStoreId) await refreshStore(activeStoreId);
         }),
       registerSalePayment: (saleId, amount, method) =>

@@ -172,4 +172,33 @@ describe("seção Catálogo por link", () => {
         .checked,
     ).toBe(false);
   });
+
+  it("falha ao copiar orienta copiar manualmente, sem fingir sucesso", async () => {
+    mockSetStringAsync.mockRejectedValueOnce(new Error("clipboard indisponível"));
+    const onSave = jest.fn(async () => undefined);
+    await render(<CatalogSection store={enabledStore} canEdit onSave={onSave} />);
+    await fireEvent.press(screen.getByLabelText("Copiar link do catálogo"));
+    expect(await screen.findByText(/Não foi possível copiar o link\. Toque e segure/)).toBeTruthy();
+  });
+
+  it("falha ao compartilhar mostra erro; cancelar a folha é silêncio", async () => {
+    const shareSpy = jest.spyOn(Share, "share");
+    const onSave = jest.fn(async () => undefined);
+    await render(<CatalogSection store={enabledStore} canEdit onSave={onSave} />);
+    shareSpy.mockRejectedValueOnce(new Error("User cancelled the share"));
+    await fireEvent.press(screen.getByLabelText("Compartilhar link do catálogo"));
+    expect(screen.queryByText(/Não foi possível compartilhar/)).toBeNull();
+    shareSpy.mockRejectedValueOnce(new Error("falha da folha do sistema"));
+    await fireEvent.press(screen.getByLabelText("Compartilhar link do catálogo"));
+    expect(await screen.findByText("Não foi possível compartilhar o link.")).toBeTruthy();
+  });
+
+  it("QR abre e fecha pelo mesmo botão", async () => {
+    const onSave = jest.fn(async () => undefined);
+    await render(<CatalogSection store={enabledStore} canEdit onSave={onSave} />);
+    await fireEvent.press(screen.getByLabelText("Mostrar QR code do catálogo"));
+    expect(screen.getByTestId("catalog-qr")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Ocultar QR code do catálogo"));
+    expect(screen.queryByTestId("catalog-qr")).toBeNull();
+  });
 });

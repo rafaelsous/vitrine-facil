@@ -833,8 +833,12 @@ usuário e a loja recém-criados.
   PDF (HTML e escape de textos do usuário, fiado parcial), calendário próprio e validações
   de data da venda/vencimento, id de requisição, seleção/câmera
   de fotos do produto e logo da loja (módulos do Expo mockados),
-  componentes básicos, o padrão das telas de lista (cabeçalho fixo,
-  paginação incremental e ação primária inferior) e contraste dos
+  componentes básicos, seção recolhível e interruptor, leitor de
+  código de barras (permissão, trava anti-repetição, lanterna e
+  código desconhecido, câmera mockada), compensação de teclado
+  iOS/Android e altura do modal com teclado, o padrão das telas de
+  lista (cabeçalho fixo, paginação incremental e ação primária
+  inferior) e contraste dos
   temas claro e escuro; o CI
   (`.github/workflows/ci.yml`) roda typecheck, lint, Sonar, Prettier e
   testes com cobertura a cada push/pull request. A análise do
@@ -849,10 +853,17 @@ usuário e a loja recém-criados.
   `SONAR_TOKEN` no GitHub (Settings > Secrets and variables >
   Actions). O escopo da cobertura no Sonar
   (`sonar.coverage.exclusions`) espelha o `collectCoverageFrom` do
-  Jest — lógica em `src/lib`, tema e componentes básicos testados;
-  telas, store e modais dependem de Supabase/aparelho e são validados
-  manualmente, então ficam fora do percentual (sem isso o Sonar
-  reportava ~16% dividindo pelo app inteiro). Arquivos de teste,
+  Jest — lógica em `src/lib`, tema e os componentes testados
+  (básicos, seção recolhível, interruptor, peças de lista, teclado,
+  leitor de código de barras e configuração do catálogo); telas,
+  store e os demais modais dependem de Supabase/aparelho e são
+  validados manualmente, então ficam fora do percentual (sem isso o
+  Sonar reportava ~16% dividindo pelo app inteiro). Armadilha
+  (2026-12-23): componente novo fora do `collectCoverageFrom` E fora
+  das exclusões do Sonar conta como 0% e derruba a cobertura — seis
+  componentes somaram ~1.200 linhas a 0% assim. Componente novo
+  testável entra na coleta com teste na mesma entrega; só fica fora
+  quem entra conscientemente em `sonar.coverage.exclusions`. Arquivos de teste,
   mocks, configs e a camada `src/db` (Drizzle/SQLite não usada) ficam
   fora da análise (`sonar.exclusions`/`sonar.tests`) — teste não é
   código de produção e contava como 0% de cobertura. Fluxos com Supabase e
