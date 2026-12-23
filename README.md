@@ -340,6 +340,15 @@ Antes do primeiro build de produção:
 3. Rode o workflow:
    `npx eas-cli@latest workflow:run create-production-builds.yml`
 
+Envio para a Google Play: a faixa de destino fica em
+`submit.production.android.track` no `eas.json` — não existe opção
+`--track` no `eas submit`. Na fase de teste fechado a faixa é
+`"alpha"` (Teste fechado - Alpha no Play Console, a que conta para a
+regra dos 12 testadores por 14 dias; teste interno não conta). Com o
+build de produção pronto, o envio é
+`eas submit -p android --latest`. Trocar para `"production"` só na
+fase de produção, depois da aprovação do teste fechado.
+
 A logo é uma sacola de compras com um "V" interno, em branco sobre o
 violeta da marca, com respiro generoso (símbolo a ~44% da largura do
 ícone). O ícone segue o template oficial do Expo (Figma "Expo App Icon &
