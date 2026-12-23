@@ -1,7 +1,10 @@
 /* global Buffer */
 /**
- * Baixa todos os arquivos do Supabase Storage (buckets product-photos e
- * store-logos) para uma pasta local, mantendo os caminhos originais.
+ * Baixa todos os arquivos do Supabase Storage (buckets product-photos,
+ * store-logos e catalog-photos) para uma pasta local, mantendo os
+ * caminhos originais. O catalog-photos guarda as cópias públicas do
+ * catálogo por link; sem a migration 0011 o bucket não existe e ele é
+ * pulado com aviso.
  * O dump do banco (supabase db dump) NÃO inclui os arquivos do Storage,
  * por isso este script faz a cópia das fotos e logos no backup semanal.
  *
@@ -39,8 +42,18 @@ async function backupBucket(bucket) {
 }
 
 let total = 0;
-for (const bucket of ["product-photos", "store-logos"]) {
-  total += await backupBucket(bucket);
+for (const bucket of ["product-photos", "store-logos", "catalog-photos"]) {
+  try {
+    total += await backupBucket(bucket);
+  } catch (error) {
+    // Bucket do catálogo só existe após a migration 0011: sem ele, o
+    // backup dos demais continua em vez de falhar inteiro.
+    if (bucket === "catalog-photos" && /not found/i.test(error.message)) {
+      console.log("\nBucket catalog-photos não existe ainda (migration 0011 pendente); pulando.");
+      continue;
+    }
+    throw error;
+  }
 }
 console.log(`\nBackup do Storage concluído: ${total} arquivo(s) em ${path.resolve(destino)}`);
 console.log("Lembre de limpar a variável com a chave service_role.");

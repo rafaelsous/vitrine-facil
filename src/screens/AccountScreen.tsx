@@ -27,9 +27,10 @@ import {
   type BlurNavigation,
 } from "../components/UI";
 import { StoreLogoPicker } from "../components/StoreLogoPicker";
+import { CatalogSection } from "../components/CatalogSection";
 
 import { useApp } from "../store/AppStore";
-import { errorMessage, notifyError, notifySuccess } from "../lib/toast";
+import { errorMessage, notifyError, notifySuccess, notifyWarning } from "../lib/toast";
 import {
   customersCsv,
   exportFileName,
@@ -134,6 +135,7 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
     addStore,
     updateStoreName,
     updateStoreLogo,
+    updateCatalogSettings,
     switchStore,
     logout,
     isDark,
@@ -209,8 +211,14 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
       if (editingStoreId) {
         await updateStoreName(editingStoreId, storeName);
         const existingStore = stores.find((store) => store.id === editingStoreId);
+        let logoWarning: string | undefined;
         if (logoUri && logoUri !== existingStore?.logoUrl) {
-          await updateStoreLogo(editingStoreId, logoUri);
+          logoWarning = await updateStoreLogo(editingStoreId, logoUri);
+        }
+        if (logoWarning) {
+          notifyWarning(logoWarning);
+          resetForm();
+          return;
         }
       } else {
         await addStore(storeName, logoUri);
@@ -243,6 +251,10 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
     );
   };
 
+  let catalogSummary = "Desligado";
+  if (currentStore?.catalogEnabled) {
+    catalogSummary = currentStore.slug ? `Ligado · ${currentStore.slug}` : "Ligado";
+  }
   const ThemeIcon = THEME_ICON[themePreference];
   const nextTheme = nextThemePreference(themePreference);
 
@@ -402,6 +414,19 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
       {!open && stores.length > 0 && (
         <Button label="+ Cadastrar outra loja" onPress={startNewStore} secondary />
       )}
+
+      {currentStore ? (
+        <View className="mt-6">
+          <CollapsibleSection title="Catálogo por link" summary={catalogSummary}>
+            <CatalogSection
+              key={currentStore.id}
+              store={currentStore}
+              canEdit={currentUser?.id === currentStore.userId}
+              onSave={(settings) => updateCatalogSettings(currentStore.id, settings)}
+            />
+          </CollapsibleSection>
+        </View>
+      ) : null}
 
       {currentStore ? (
         <View className="mt-6">

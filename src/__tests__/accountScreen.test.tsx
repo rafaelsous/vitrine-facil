@@ -9,7 +9,16 @@ let mockThemePreference: "system" | "light" | "dark" = "system";
 jest.mock("../store/AppStore", () => ({
   useApp: () => ({
     currentUser: { id: "u1", name: "Rafael", email: "rafael@exemplo.com" },
-    currentStore: { id: "s1", userId: "u1", name: "Ana Modas" },
+    currentStore: {
+      id: "s1",
+      userId: "u1",
+      name: "Ana Modas",
+      slug: null,
+      catalogEnabled: false,
+      catalogWhatsapp: null,
+      catalogStockDisplay: "low",
+      catalogAvailable: true,
+    },
     stores: [{ id: "s1", userId: "u1", name: "Ana Modas" }],
     products: [
       {
@@ -22,6 +31,7 @@ jest.mock("../store/AppStore", () => ({
         lowStockAt: 1,
         variants: [],
         photos: [],
+        visibleInCatalog: true,
       },
     ],
     sales: [],
@@ -29,7 +39,8 @@ jest.mock("../store/AppStore", () => ({
     customers: [],
     addStore: jest.fn(),
     updateStoreName: jest.fn(),
-    updateStoreLogo: jest.fn(),
+    updateStoreLogo: jest.fn(async () => undefined),
+    updateCatalogSettings: jest.fn(async () => undefined),
     switchStore: jest.fn(),
     logout: jest.fn(async () => undefined),
     isDark: mockThemePreference === "dark",
@@ -54,6 +65,8 @@ describe("aba Conta reorganizada", () => {
     expect(screen.getByText("Conta")).toBeTruthy();
     expect(screen.getByText("Aparência")).toBeTruthy();
     expect(screen.getByText("Lojas vinculadas")).toBeTruthy();
+    expect(screen.getByText("Catálogo por link")).toBeTruthy();
+    expect(screen.getByText("Desligado")).toBeTruthy();
     expect(screen.getByText("Exportar dados da loja")).toBeTruthy();
     expect(screen.getByLabelText("Sair deste usuário")).toBeTruthy();
   });
@@ -92,5 +105,13 @@ describe("aba Conta reorganizada", () => {
     fireEvent.press(screen.getByLabelText("Exportar produtos, 1 registro"));
     expect(mockShareCsvFile).toHaveBeenCalledTimes(1);
     expect(mockShareCsvFile.mock.calls[0][0]).toContain("produtos");
+  });
+
+  it("catálogo vem recolhido e expande pelo título", async () => {
+    await render(<AccountScreen />);
+    expect(screen.queryByLabelText("Apelido da loja")).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Catálogo por link. Toque para exibir as opções."));
+    expect(screen.getByLabelText("Apelido da loja").props.value).toBe("ana-modas");
+    expect(screen.getByLabelText("Ligar ou desligar o catálogo por link")).toBeTruthy();
   });
 });

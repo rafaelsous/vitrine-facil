@@ -10,7 +10,18 @@ import {
   useState,
 } from "react";
 
-import { supabase } from "../lib/supabase";
+import { fetchWithTimeout, supabase } from "../lib/supabase";
+import {
+  catalogLogoPath,
+  catalogProductPhotoPath,
+  catalogProductPrefix,
+  catalogStorePrefix,
+  normalizeCatalogPhone,
+  normalizeCatalogStockDisplay,
+  validateCatalogPhone,
+  validateCatalogSlug,
+  type CatalogStockDisplay,
+} from "../lib/catalog";
 import { createRequestId } from "../lib/id";
 import type { ThemePreference } from "../lib/themePreference";
 import { uploadStoreLogo } from "../lib/storeLogo";
@@ -59,7 +70,29 @@ export type Store = {
   name: string;
   logoPath?: string | null;
   logoUrl?: string;
+  /** Catálogo por link (migration 0011); padrões seguros sem ela. */
+  slug?: string | null;
+  catalogEnabled: boolean;
+  /** Telefone público do WhatsApp: só dígitos com DDI, ou null. */
+  catalogWhatsapp?: string | null;
+  catalogStockDisplay: CatalogStockDisplay;
+  /**
+   * false quando a leitura caiu para as colunas antigas (migration
+   * 0011 ainda não aplicada): o app funciona, o catálogo só não liga.
+   */
+  catalogAvailable?: boolean;
 };
+
+/** Configuração do catálogo salva pela aba Conta. */
+export type CatalogSettings = {
+  slug: string;
+  catalogEnabled: boolean;
+  /** Entrada como digitada; a normalização para dígitos é daqui. */
+  catalogWhatsapp: string;
+  catalogStockDisplay: CatalogStockDisplay;
+};
+
+export type { CatalogStockDisplay };
 export type ProductVariant = { id: string; label: string; stock: number };
 export type Product = {
   id: string;
@@ -74,6 +107,8 @@ export type Product = {
   size?: string | null;
   variants: ProductVariant[];
   photos: ProductPhoto[];
+  /** Interruptor "Mostrar no catálogo" (padrão ligado). */
+  visibleInCatalog: boolean;
 };
 
 export type { ProductPhoto };
@@ -231,6 +266,12 @@ function getOperationErrorMessage(error: unknown, operation: string) {
     "saldo a receber",
     "pelo menos um produto",
     "itens da venda",
+    // Catálogo por link: mensagens próprias já em português.
+    "apelido",
+    "só quem criou a loja",
+    "migration 0011",
+    "confira o telefone",
+    "use só letras minúsculas",
   ];
   if (knownMessages.some((known) => message.includes(known)) && operationError?.message) {
     return operationError.message;
@@ -288,10 +329,22 @@ type AppContextValue = {
   addProduct: (p: ProductInput) => Promise<string | undefined>;
   addSale: (s: Omit<Sale, "id">) => Promise<void>;
   addEntry: (e: Omit<FinanceEntry, "id" | "date">) => Promise<void>;
-  deleteProduct: (id: string) => Promise<void>;
+  /** Retorna aviso (ex.: cópia pública não apagada), se houver. */
+  deleteProduct: (id: string) => Promise<string | undefined>;
   updateProduct: (id: string, product: ProductInput) => Promise<string | undefined>;
   updateStoreName: (id: string, name: string) => Promise<void>;
-  updateStoreLogo: (id: string, logoUri: string) => Promise<void>;
+  /** Retorna aviso de sincronização do catálogo, se houver. */
+  updateStoreLogo: (id: string, logoUri: string) => Promise<string | undefined>;
+  /**
+   * Salva a configuração do catálogo e sincroniza as cópias públicas.
+   * Lança erro em português quando não salva (apelido em uso, sem
+   * permissão, migration pendente); retorna aviso quando salva mas a
+   * sincronização das fotos falhou.
+   */
+  updateCatalogSettings: (
+    storeId: string,
+    settings: CatalogSettings,
+  ) => Promise<string | undefined>;
   updateEntry: (id: string, entry: Pick<FinanceEntry, "description" | "amount">) => Promise<void>;
   deleteEntry: (id: string) => Promise<void>;
   updateSale: (id: string, sale: Omit<Sale, "id">) => Promise<void>;
@@ -387,6 +440,299 @@ async function syncProductPhotos(
 }
 
 /**
+ * Sincronização das cópias públicas do catálogo (bucket catalog-photos,
+ * migration 0011). O que está nesse bucket é público por definição; o
+ * resto continua privado. Regras:
+ * - ligar o catálogo copia logo + fotos dos produtos visíveis;
+ * - salvar produto visível com catálogo ligado recopia as fotos dele
+ *   (e apaga cópia de foto removida); ocultar apaga as cópias dele;
+ * - desligar apaga todas as cópias da loja;
+ * - falha aqui NUNCA desfaz o salvamento principal: vira aviso em
+ *   português dizendo que o catálogo pode ficar desatualizado e que
+ *   salvar/ligar de novo tenta outra vez.
+ */
+const CATALOG_BUCKET = "catalog-photos";
+
+function errorReason(error: unknown): string {
+  return error instanceof Error
+    ? error.message
+    : ((error as { message?: string })?.message ?? "erro desconhecido");
+}
+
+/** Migration 0011 ausente: coluna/bucket ainda não existem no Supabase. */
+function isMissingCatalogSchema(error: unknown): boolean {
+  const code = (error as { code?: string })?.code ?? "";
+  const message = errorReason(error);
+  return (
+    code === "42703" ||
+    code === "PGRST204" ||
+    /column .* does not exist|schema cache|bucket not found/i.test(message)
+  );
+}
+
+function catalogSyncWarning(error: unknown): string {
+  const hint = isMissingCatalogSchema(error)
+    ? " Parece que a migration 0011 ainda não foi aplicada no Supabase."
+    : "";
+  return `O catálogo pode ficar desatualizado porque as fotos públicas não sincronizaram.${hint} Salve de novo (ou desligue e ligue o catálogo) para tentar outra vez. Motivo: ${errorReason(error)}`;
+}
+
+function combineWarnings(...warnings: (string | undefined)[]): string | undefined {
+  const present = warnings.filter((warning): warning is string => Boolean(warning));
+  return present.length > 0 ? present.join(" ") : undefined;
+}
+
+/** Copia um arquivo privado (foto/logo) para a cópia pública, com upsert. */
+async function copyPrivateFileToCatalog(
+  privateBucket: string,
+  privatePath: string,
+  publicPath: string,
+  cacheControl: string,
+): Promise<void> {
+  const signedUrl = await signedUrlFor(privateBucket, privatePath);
+  if (!signedUrl) throw new Error(`não foi possível ler o arquivo ${privatePath}`);
+  const response = await fetchWithTimeout(signedUrl);
+  if (!response.ok) throw new Error(`download do arquivo falhou (${response.status})`);
+  const body = await response.arrayBuffer();
+  const { error } = await supabase.storage.from(CATALOG_BUCKET).upload(publicPath, body, {
+    contentType: "image/jpeg",
+    upsert: true,
+    cacheControl,
+  });
+  if (error) throw error;
+}
+
+/** Lista recursiva dos arquivos públicos sob um prefixo (loja/produto). */
+async function listCatalogFiles(prefix: string): Promise<string[]> {
+  const files: string[] = [];
+  const folders: string[] = [prefix];
+  while (folders.length > 0) {
+    const folder = folders.pop() as string;
+    let offset = 0;
+    for (;;) {
+      const { data, error } = await supabase.storage
+        .from(CATALOG_BUCKET)
+        .list(folder, { limit: 1000, offset });
+      if (error) throw error;
+      const entries = data ?? [];
+      entries.forEach((entry) => {
+        // Pasta no Storage vem com id nulo; arquivo tem id.
+        if (entry.id) files.push(`${folder}/${entry.name}`);
+        else folders.push(`${folder}/${entry.name}`);
+      });
+      if (entries.length < 1000) break;
+      offset += entries.length;
+    }
+  }
+  return files;
+}
+
+async function removeCatalogFiles(paths: string[]): Promise<void> {
+  for (let start = 0; start < paths.length; start += 100) {
+    const { error } = await supabase.storage
+      .from(CATALOG_BUCKET)
+      .remove(paths.slice(start, start + 100));
+    if (error) throw error;
+  }
+}
+
+/** Apaga todas as cópias públicas sob o prefixo (produto ou loja). */
+async function removeCatalogPrefix(prefix: string): Promise<void> {
+  await removeCatalogFiles(await listCatalogFiles(prefix));
+}
+
+/** Executa cópias em lotes pequenos: rede móvel não aguenta tudo de uma vez. */
+async function runCatalogCopies(copies: (() => Promise<void>)[]): Promise<void> {
+  const failures: unknown[] = [];
+  for (let start = 0; start < copies.length; start += 4) {
+    const results = await Promise.allSettled(copies.slice(start, start + 4).map((copy) => copy()));
+    results.forEach((result) => {
+      if (result.status === "rejected") failures.push(result.reason);
+    });
+  }
+  if (failures.length > 0) throw failures[0];
+}
+
+/** Logo pública acompanha a privada; sem logo, a cópia some. */
+async function syncCatalogLogo(storeId: string, logoPath: string | null | undefined) {
+  if (!logoPath) {
+    await removeCatalogFiles([catalogLogoPath(storeId)]);
+    return;
+  }
+  // Caminho fixo (logo.jpg) e trocável: cache curto para a troca aparecer.
+  await copyPrivateFileToCatalog("store-logos", logoPath, catalogLogoPath(storeId), "3600");
+}
+
+/**
+ * Fotos públicas de um produto: visível copia as atuais e apaga cópia
+ * de foto removida; oculto apaga todas as cópias dele.
+ */
+async function syncCatalogProduct(
+  storeId: string,
+  productId: string,
+  visibleInCatalog: boolean,
+): Promise<void> {
+  const prefix = catalogProductPrefix(storeId, productId);
+  if (!visibleInCatalog) {
+    await removeCatalogPrefix(prefix);
+    return;
+  }
+  const { data: photoRows, error } = await supabase
+    .from("product_photos")
+    .select("storage_path")
+    .eq("product_id", productId);
+  if (error) throw error;
+  const desired = new Map(
+    (photoRows ?? []).map((row) => [
+      catalogProductPhotoPath(storeId, productId, row.storage_path),
+      row.storage_path,
+    ]),
+  );
+  const existing = await listCatalogFiles(prefix);
+  // Nome de arquivo único por foto: cópia é imutável, cache longo ok.
+  await runCatalogCopies(
+    [...desired.entries()].map(
+      ([publicPath, privatePath]) =>
+        () =>
+          copyPrivateFileToCatalog("product-photos", privatePath, publicPath, "86400"),
+    ),
+  );
+  await removeCatalogFiles(existing.filter((path) => !desired.has(path)));
+}
+
+/** Ao ligar: logo + fotos de todos os produtos visíveis, sem sobras. */
+async function syncAllCatalogPhotos(
+  storeId: string,
+  logoPath: string | null | undefined,
+): Promise<void> {
+  const [productsResponse, photosResponse] = await Promise.all([
+    supabase.from("products").select("id, visible_in_catalog").eq("store_id", storeId),
+    supabase.from("product_photos").select("product_id, storage_path").eq("store_id", storeId),
+  ]);
+  if (productsResponse.error) throw productsResponse.error;
+  if (photosResponse.error) throw photosResponse.error;
+  const visibleIds = new Set(
+    (productsResponse.data ?? [])
+      .filter((row) => row.visible_in_catalog !== false)
+      .map((row) => row.id),
+  );
+  const desired = new Map<string, { bucket: string; privatePath: string; cache: string }>();
+  if (logoPath) {
+    desired.set(catalogLogoPath(storeId), {
+      bucket: "store-logos",
+      privatePath: logoPath,
+      cache: "3600",
+    });
+  }
+  (photosResponse.data ?? [])
+    .filter((row) => visibleIds.has(row.product_id))
+    .forEach((row) => {
+      desired.set(catalogProductPhotoPath(storeId, row.product_id, row.storage_path), {
+        bucket: "product-photos",
+        privatePath: row.storage_path,
+        cache: "86400",
+      });
+    });
+  const existing = await listCatalogFiles(catalogStorePrefix(storeId));
+  await runCatalogCopies(
+    [...desired.entries()].map(
+      ([publicPath, source]) =>
+        () =>
+          copyPrivateFileToCatalog(source.bucket, source.privatePath, publicPath, source.cache),
+    ),
+  );
+  await removeCatalogFiles(existing.filter((path) => !desired.has(path)));
+}
+
+/**
+ * Grava visible_in_catalog depois do save_product (a RPC não conhece a
+ * coluna). Falha vira aviso: o produto já salvou e não pode sumir por
+ * causa do interruptor do catálogo.
+ */
+async function saveProductCatalogVisibility(
+  storeId: string,
+  productId: string,
+  visibleInCatalog: boolean,
+): Promise<string | undefined> {
+  const { data, error } = await supabase
+    .from("products")
+    .update({ visible_in_catalog: visibleInCatalog })
+    .eq("id", productId)
+    .eq("store_id", storeId)
+    .select("id");
+  if (!error && data?.length) return undefined;
+  const hint =
+    error && isMissingCatalogSchema(error)
+      ? " Parece que a migration 0011 ainda não foi aplicada no Supabase."
+      : "";
+  return `O produto foi salvo, mas a opção de mostrar no catálogo não foi gravada.${hint} Salve o produto de novo para tentar outra vez.`;
+}
+
+/**
+ * Depois de salvar o produto: com catálogo ligado, sincroniza as
+ * cópias públicas dele; oculto apaga as cópias mesmo com catálogo
+ * desligado (sobra de um desligar que falhou não fica pública).
+ * Bucket ausente com catálogo desligado é silêncio (migration
+ * pendente não vira aviso em todo salvamento); o resto vira aviso.
+ */
+async function syncCatalogAfterProductSave(
+  storeId: string,
+  productId: string,
+  visibleInCatalog: boolean,
+  catalogEnabled: boolean,
+  visibilityWarning: string | undefined,
+): Promise<string | undefined> {
+  if (visibleInCatalog && !catalogEnabled) return undefined;
+  // Visibilidade não gravada e produto "visível": não copiar foto para
+  // o bucket público sem saber o que o banco diz.
+  if (visibleInCatalog && visibilityWarning) return undefined;
+  try {
+    await syncCatalogProduct(storeId, productId, visibleInCatalog);
+    return undefined;
+  } catch (error) {
+    if (!catalogEnabled && isMissingCatalogSchema(error)) return undefined;
+    return catalogSyncWarning(error);
+  }
+}
+
+/** Valida a configuração do catálogo antes de gravar (erro em português). */
+function validateCatalogSettings(settings: CatalogSettings): {
+  slug: string;
+  phoneDigits: string | null;
+} {
+  const slug = settings.slug.trim();
+  // Ligar sem apelido válido não salva nada: a Conta já explica
+  // antes, aqui é a garantia para nenhum caminho ligar quebrado.
+  if (settings.catalogEnabled || slug) {
+    const slugError = validateCatalogSlug(slug);
+    if (slugError) throw new Error(slugError);
+  }
+  const phoneError = validateCatalogPhone(settings.catalogWhatsapp);
+  if (phoneError) throw new Error(phoneError);
+  return { slug, phoneDigits: normalizeCatalogPhone(settings.catalogWhatsapp) ?? null };
+}
+
+/** Erro ao gravar o catálogo, traduzido sem vazar detalhe do banco. */
+function catalogSettingsError(error: unknown): Error {
+  const code = (error as { code?: string })?.code ?? "";
+  if (code === "23505") {
+    // Unicidade do banco: sem revelar de quem é o apelido.
+    return new Error("Esse apelido já está em uso, tenta outro.");
+  }
+  if (isMissingCatalogSchema(error)) {
+    return new Error(
+      "O catálogo ainda não está disponível: falta aplicar a migration 0011 no Supabase.",
+    );
+  }
+  if (code === "23514") {
+    return new Error(
+      "Confira o apelido: só letras minúsculas, números e hífen, de 3 a 30 caracteres.",
+    );
+  }
+  return error instanceof Error ? error : new Error(errorReason(error));
+}
+
+/**
  * Cache local dos dados da loja (AsyncStorage), um por loja. Em rede
  * lenta/dados móveis, a tela abre instantaneamente com a última cópia
  * conhecida e atualiza em segundo plano, em vez de esperar todas as
@@ -433,6 +779,11 @@ async function readStoreCache(storeId: string): Promise<StoreData | undefined> {
     }));
     parsed.entries = parsed.entries ?? [];
     parsed.customers = parsed.customers ?? [];
+    // Cache anterior ao catálogo: produto nasce visível (padrão do banco).
+    parsed.products = parsed.products.map((product) => ({
+      ...product,
+      visibleInCatalog: product.visibleInCatalog !== false,
+    }));
     return parsed;
   } catch {
     return undefined;
@@ -458,6 +809,15 @@ async function readSessionCache(userId: string): Promise<SessionCache | undefine
     if (!raw) return undefined;
     const parsed = JSON.parse(raw) as SessionCache;
     if (parsed.user?.id !== userId || !Array.isArray(parsed.stores)) return undefined;
+    // Cache anterior ao catálogo: padrões seguros (desligado) até o
+    // refresh em segundo plano trazer os valores reais.
+    parsed.stores = parsed.stores.map((store) => ({
+      ...store,
+      slug: store.slug ?? null,
+      catalogEnabled: store.catalogEnabled === true,
+      catalogWhatsapp: store.catalogWhatsapp ?? null,
+      catalogStockDisplay: normalizeCatalogStockDisplay(store.catalogStockDisplay),
+    }));
     return parsed;
   } catch {
     return undefined;
@@ -507,6 +867,44 @@ type SaleItemRow = {
  * cada ida e volta custava segundos). Itens vêm embutidos nas vendas,
  * colunas são explícitas e agrupamentos usam Map.
  */
+type ProductRow = {
+  id: string;
+  name: string;
+  category: string;
+  price: number | string;
+  cost: number | string;
+  stock: number;
+  low_stock_at: number;
+  color: string | null;
+  size: string | null;
+  visible_in_catalog?: boolean | null;
+};
+
+/**
+ * Produtos com a coluna do catálogo; sem a migration 0011 a consulta
+ * nova falha e cai para a antiga (visible_in_catalog vira o padrão
+ * ligado). App novo em banco antigo não quebra — o catálogo só não
+ * liga. Se a consulta antiga também falhar, é erro de verdade
+ * (rede/permissão) e ele sobe.
+ */
+async function loadProductRows(
+  storeId: string,
+): Promise<{ data: ProductRow[] | null; error: unknown }> {
+  const withCatalog = await supabase
+    .from("products")
+    .select("id, name, category, price, cost, stock, low_stock_at, color, size, visible_in_catalog")
+    .eq("store_id", storeId)
+    .order("created_at");
+  if (!withCatalog.error) return { data: withCatalog.data as ProductRow[], error: null };
+  const legacy = await supabase
+    .from("products")
+    .select("id, name, category, price, cost, stock, low_stock_at, color, size")
+    .eq("store_id", storeId)
+    .order("created_at");
+  if (legacy.error) return { data: null, error: legacy.error };
+  return { data: legacy.data as ProductRow[], error: null };
+}
+
 async function loadStoreData(storeId: string): Promise<StoreData> {
   const [
     productsResponse,
@@ -517,11 +915,7 @@ async function loadStoreData(storeId: string): Promise<StoreData> {
     customersResponse,
     paymentsResponse,
   ] = await Promise.all([
-    supabase
-      .from("products")
-      .select("id, name, category, price, cost, stock, low_stock_at, color, size")
-      .eq("store_id", storeId)
-      .order("created_at"),
+    loadProductRows(storeId),
     supabase
       .from("sales")
       .select(
@@ -626,6 +1020,7 @@ async function loadStoreData(storeId: string): Promise<StoreData> {
     size: row.size,
     variants: variantsByProduct.get(row.id) ?? [],
     photos: photosByProduct.get(row.id) ?? [],
+    visibleInCatalog: row.visible_in_catalog !== false,
   }));
   const customers = customerRows.map((row) => ({
     id: row.id,
@@ -671,29 +1066,63 @@ async function loadStoreData(storeId: string): Promise<StoreData> {
   return { products, sales, entries, customers };
 }
 
-async function loadUser(userId: string): Promise<{ user?: User; stores: Store[] }> {
-  const [profileResponse, membersResponse] = await Promise.all([
-    supabase.from("profiles").select("id, name, email").eq("id", userId).single(),
-    supabase
-      .from("store_members")
-      .select("store_id, stores(id, owner_id, name, logo_path)")
-      .eq("user_id", userId),
-  ]);
-  if (profileResponse.error) throw profileResponse.error;
-  if (membersResponse.error) throw membersResponse.error;
-  const stores = (membersResponse.data ?? []).flatMap(
-    (row: {
-      stores?:
-        | { id: string; owner_id: string; name: string; logo_path?: string | null }
-        | { id: string; owner_id: string; name: string; logo_path?: string | null }[]
-        | null;
-    }) => {
+type StoreRow = {
+  id: string;
+  owner_id: string;
+  name: string;
+  logo_path?: string | null;
+  slug?: string | null;
+  catalog_enabled?: boolean | null;
+  catalog_whatsapp?: string | null;
+  catalog_stock_display?: string | null;
+};
+
+/**
+ * Lojas do usuário com as colunas do catálogo; sem a migration 0011 a
+ * consulta nova falha e cai para a antiga, com padrões seguros
+ * (catálogo desligado, catalogAvailable=false para a Conta explicar
+ * por que não liga). Erro nas duas consultas é erro de verdade e sobe.
+ */
+async function loadMemberStores(
+  userId: string,
+): Promise<{ rows: StoreRow[]; catalogAvailable: boolean }> {
+  const query = (columns: string) =>
+    supabase.from("store_members").select(`store_id, stores(${columns})`).eq("user_id", userId);
+  let response = await query(
+    "id, owner_id, name, logo_path, slug, catalog_enabled, catalog_whatsapp, catalog_stock_display",
+  );
+  let catalogAvailable = true;
+  if (response.error) {
+    response = await query("id, owner_id, name, logo_path");
+    catalogAvailable = false;
+  }
+  if (response.error) throw response.error;
+  const rows = ((response.data ?? []) as { stores?: StoreRow | StoreRow[] | null }[]).flatMap(
+    (row) => {
       const store = Array.isArray(row.stores) ? row.stores[0] : row.stores;
-      return store
-        ? [{ id: store.id, userId: store.owner_id, name: store.name, logoPath: store.logo_path }]
-        : [];
+      return store ? [store] : [];
     },
   );
+  return { rows, catalogAvailable };
+}
+
+async function loadUser(userId: string): Promise<{ user?: User; stores: Store[] }> {
+  const [profileResponse, memberStores] = await Promise.all([
+    supabase.from("profiles").select("id, name, email").eq("id", userId).single(),
+    loadMemberStores(userId),
+  ]);
+  if (profileResponse.error) throw profileResponse.error;
+  const stores: Store[] = memberStores.rows.map((store) => ({
+    id: store.id,
+    userId: store.owner_id,
+    name: store.name,
+    logoPath: store.logo_path,
+    slug: store.slug ?? null,
+    catalogEnabled: store.catalog_enabled === true,
+    catalogWhatsapp: store.catalog_whatsapp ?? null,
+    catalogStockDisplay: normalizeCatalogStockDisplay(store.catalog_stock_display),
+    catalogAvailable: memberStores.catalogAvailable,
+  }));
   const storesWithUrls = await Promise.all(
     stores.map(async (store) => {
       if (!store.logoPath) return store;
@@ -1210,11 +1639,28 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             })),
           });
           if (error) throw error;
-          const photoWarning = productId
-            ? await syncProductPhotos(activeStoreId, productId, product.photoChanges)
-            : undefined;
+          if (!productId) return undefined;
+          const visibilityWarning = await saveProductCatalogVisibility(
+            activeStoreId,
+            productId,
+            product.visibleInCatalog,
+          );
+          const photoWarning = await syncProductPhotos(
+            activeStoreId,
+            productId,
+            product.photoChanges,
+          );
+          const catalogEnabled =
+            stores.find((store) => store.id === activeStoreId)?.catalogEnabled === true;
+          const catalogWarning = await syncCatalogAfterProductSave(
+            activeStoreId,
+            productId,
+            product.visibleInCatalog,
+            catalogEnabled,
+            visibilityWarning,
+          );
           await refreshStore(activeStoreId);
-          return photoWarning;
+          return combineWarnings(visibilityWarning, photoWarning, catalogWarning);
         }),
       deleteProduct: (productId) =>
         withProcessing("Excluindo produto...", async () => {
@@ -1235,7 +1681,23 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
               .from("product-photos")
               .remove(photoRows.map((row) => row.storage_path));
           }
-          if (activeStoreId) await refreshStore(activeStoreId);
+          // Cópias públicas do produto também saem; falhar aqui não
+          // desfaz a exclusão, vira aviso (bucket ausente sem catálogo
+          // é silêncio: migration pendente não é erro da usuária).
+          let catalogWarning: string | undefined;
+          if (activeStoreId) {
+            const catalogEnabled =
+              stores.find((store) => store.id === activeStoreId)?.catalogEnabled === true;
+            try {
+              await removeCatalogPrefix(catalogProductPrefix(activeStoreId, productId));
+            } catch (catalogError) {
+              if (catalogEnabled || !isMissingCatalogSchema(catalogError)) {
+                catalogWarning = `O produto foi excluído, mas as fotos públicas dele não foram apagadas do catálogo. Desligue e ligue o catálogo para limpar. Motivo: ${errorReason(catalogError)}`;
+              }
+            }
+            await refreshStore(activeStoreId);
+          }
+          return catalogWarning;
         }),
       updateProduct: (productId, product) =>
         withProcessing("Atualizando produto...", async () => {
@@ -1256,13 +1718,27 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             })),
           });
           if (error) throw error;
+          const visibilityWarning = await saveProductCatalogVisibility(
+            activeStoreId,
+            productId,
+            product.visibleInCatalog,
+          );
           const photoWarning = await syncProductPhotos(
             activeStoreId,
             productId,
             product.photoChanges,
           );
+          const catalogEnabled =
+            stores.find((store) => store.id === activeStoreId)?.catalogEnabled === true;
+          const catalogWarning = await syncCatalogAfterProductSave(
+            activeStoreId,
+            productId,
+            product.visibleInCatalog,
+            catalogEnabled,
+            visibilityWarning,
+          );
           await refreshStore(activeStoreId);
-          return photoWarning;
+          return combineWarnings(visibilityWarning, photoWarning, catalogWarning);
         }),
       updateStoreName: (storeId, name) =>
         withProcessing("Atualizando loja...", async () => {
@@ -1275,7 +1751,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         }),
       updateStoreLogo: (storeId, logoUri) =>
         withProcessing("Enviando logo...", async () => {
-          if (!currentUser) return;
+          if (!currentUser) return undefined;
           const { data: existingStore, error: existingStoreError } = await supabase
             .from("stores")
             .select("logo_path")
@@ -1288,7 +1764,57 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             // deve desfazer a troca (o arquivo órfão pode ser limpo depois).
             await supabase.storage.from("store-logos").remove([existingStore.logo_path]);
           }
+          // Catálogo ligado: a cópia pública da logo acompanha a troca.
+          let catalogWarning: string | undefined;
+          const catalogEnabled =
+            stores.find((store) => store.id === storeId)?.catalogEnabled === true;
+          if (catalogEnabled) {
+            try {
+              await syncCatalogLogo(storeId, newPath);
+            } catch (catalogError) {
+              catalogWarning = catalogSyncWarning(catalogError);
+            }
+          }
           await refreshUser(currentUser.id);
+          return catalogWarning;
+        }),
+      updateCatalogSettings: (storeId, settings) =>
+        withProcessing("Salvando catálogo...", async () => {
+          const { slug, phoneDigits } = validateCatalogSettings(settings);
+          const { data, error } = await supabase
+            .from("stores")
+            .update({
+              slug: slug || null,
+              catalog_enabled: settings.catalogEnabled,
+              catalog_whatsapp: phoneDigits,
+              catalog_stock_display: settings.catalogStockDisplay,
+            })
+            .eq("id", storeId)
+            .select("id, logo_path");
+          if (error) throw catalogSettingsError(error);
+          if (!data?.length) {
+            // RLS: só quem criou a loja altera a linha dela; membro sem
+            // ser dono atualiza zero linhas, sem erro do banco.
+            throw new Error(
+              "Só quem criou a loja pode alterar o catálogo dela. Peça para a dona da loja fazer essa configuração.",
+            );
+          }
+          // Configuração salva: sincronizar as cópias públicas. Falha
+          // aqui vira aviso, nunca desfaz o que foi salvo.
+          let catalogWarning: string | undefined;
+          try {
+            if (settings.catalogEnabled) {
+              await syncAllCatalogPhotos(storeId, data[0].logo_path);
+            } else {
+              await removeCatalogPrefix(catalogStorePrefix(storeId));
+            }
+          } catch (catalogError) {
+            catalogWarning = settings.catalogEnabled
+              ? catalogSyncWarning(catalogError)
+              : `O catálogo foi desligado, mas as fotos públicas não foram apagadas. Salve de novo para tentar outra vez. Motivo: ${errorReason(catalogError)}`;
+          }
+          if (currentUser) await refreshUser(currentUser.id);
+          return catalogWarning;
         }),
       updateEntry: (entryId, entry) =>
         withProcessing("Atualizando movimentação...", async () => {

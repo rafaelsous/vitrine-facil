@@ -38,7 +38,7 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
 
 * **Conta e lojas**: cadastro e login com e-mail e senha, recuperação de
   senha, múltiplas lojas vinculadas ao mesmo usuário, logo da loja
-  (opcional, com recorte quadrado) e tema dinâmico: por padrão acompanha o tema do dispositivo (claro/escuro, reagindo à troca no sistema), e na aba Conta, na seção Aparência, um botão único alterna entre claro, escuro e automático (ícone de sol, lua ou contraste, mostrando o estado atual). A aba Conta é organizada em seções: Conta, Aparência, Lojas vinculadas e Exportar dados da loja — esta última recolhível pelo título e oculta por padrão, para não ocupar a tela de quem só passou pela Conta.
+  (opcional, com recorte quadrado) e tema dinâmico: por padrão acompanha o tema do dispositivo (claro/escuro, reagindo à troca no sistema), e na aba Conta, na seção Aparência, um botão único alterna entre claro, escuro e automático (ícone de sol, lua ou contraste, mostrando o estado atual). A aba Conta é organizada em seções: Conta, Aparência, Lojas vinculadas, Catálogo por link e Exportar dados da loja — as duas últimas recolhíveis pelo título e ocultas por padrão, para não ocupar a tela de quem só passou pela Conta.
 * **Início**: saldo do mês (entradas − saídas), **card "Total a receber"**
   (soma dos fiados em aberto, com destaque dos vencidos; toque abre as
   Vendas), itens em estoque, produtos com estoque baixo e acesso rápido.
@@ -135,6 +135,33 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
   tela do formulário, que continua aberta para corrigir. Registrar uma
   venda baixa o estoque automaticamente. Vendas antigas sem cliente
   aparecem como "Sem cliente"; ao editá-las, é preciso selecionar um.
+* **Catálogo por link**: vitrine pública da loja em
+  `https://rafaelsous.github.io/vitrine-facil/loja.html?loja=<apelido>`
+  (página estática em `docs/loja.html`, publicada pelo GitHub Pages),
+  que a cliente abre sem instalar nada: logo, produtos com foto, preço
+  e tamanhos com estoque, busca sem acento, categorias e botão
+  "Pedir pelo WhatsApp" por produto com mensagem pronta (inclui o
+  tamanho tocado). Configura na aba Conta, seção recolhível "Catálogo
+  por link", por loja: ligar/desligar (desligado por padrão — nada fica
+  público sem ligar), apelido único no link (trocar o apelido mata o
+  link antigo), telefone público do WhatsApp em campo separado e vazio
+  por padrão (fica visível para qualquer pessoa com o link; sem
+  telefone, o catálogo é só vitrine, sem botões), modo de estoque
+  (não mostrar, "últimas peças" — padrão — ou quantidade exata),
+  copiar/compartilhar o link e QR code gerado no aparelho. Cada
+  produto tem o interruptor "Mostrar no catálogo" no formulário
+  (ligado por padrão); produto oculto ou esgotado não aparece na
+  página. A página lê os dados por uma única função pública do banco
+  (`get_public_catalog`, migration `0011`) que só devolve campos de
+  vitrine — custo, cliente, venda, fiado e financeiro nunca saem — e
+  as fotos/logo exibidas são cópias no bucket público `catalog-photos`,
+  sincronizadas ao ligar/salvar e apagadas ao desligar/ocultar/excluir
+  (os buckets originais continuam privados). Sem a migration `0011` o
+  app funciona normalmente e a seção avisa que falta aplicá-la para
+  ligar o catálogo. Para a página funcionar, preencha
+  `docs/catalogo-config.js` com a URL e a chave publicável do projeto
+  (os mesmos valores `EXPO_PUBLIC_*` do app; são públicos, nunca a
+  `service_role`).
 * **Exportar dados**: na aba Conta, na seção recolhível "Exportar dados da loja" (oculta por padrão; tocar no título exibe), linhas compactas (ícone, nome e contagem de registros) para exportar **produtos,
   clientes, vendas (uma linha por item) e financeiro** da loja ativa
   em CSV (um arquivo por tipo, pela folha de compartilhamento do
@@ -237,7 +264,7 @@ src/
   store/AppStore.tsx     Estado global e operações com o Supabase
   theme.ts               Tokens de cor dos temas claro/escuro
 supabase/
-  migrations/            Schema, policies e funções do banco (0001 a 0010)
+  migrations/            Schema, policies e funções do banco (0001 a 0011)
   seed.sql               Dados de demonstração (somente desenvolvimento)
 ```
 
@@ -253,19 +280,25 @@ e o aplicativo Expo Go no celular (ou um emulador Android).
 
 No SQL Editor do seu projeto Supabase, execute as migrations **nesta ordem**:
 
-| Ordem | Arquivo                              | O que faz                                                                          |
-| ----- | ------------------------------------ | ---------------------------------------------------------------------------------- |
-| 1     | `0001_vitrine_facil.sql`             | Tabelas, perfil automático no cadastro e RLS                                       |
-| 2     | `0002_sale_finance_link.sql`         | Vínculo entre venda e lançamento financeiro                                        |
-| 3     | `0003_store_logos.sql`               | Bucket privado e policies das logos                                                |
-| 4     | `0004_security_and_integrity.sql`    | Isolamento entre lojas, papéis, constraints e funções transacionais de venda/loja  |
-| 5     | `0005_product_variants.sql`          | Variações/tamanhos por produto, com estoque próprio e venda por tamanho            |
-| 6     | `0006_product_photos.sql`            | Fotos de produto: tabela `product_photos` e bucket privado `product-photos`        |
-| 7     | `0007_product_photos_policy_fix.sql` | Corrige as policies de insert das fotos (upload recusado por RLS)                  |
-| 8     | `0008_customers_and_receivables.sql` | Clientes, cliente obrigatório na venda, fiado com vencimento e pagamentos parciais |
-| 9     | `0009_multi_item_sales.sql`          | Venda com vários produtos: RPCs `create_sale_items`/`update_sale_items`            |
-| 10    | `0010_sale_date_and_due_date.sql`    | Data da venda informável e vencimento do fiado sem data passada                    |
+| Ordem | Arquivo                              | O que faz                                                                                                                                       |
+| ----- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | `0001_vitrine_facil.sql`             | Tabelas, perfil automático no cadastro e RLS                                                                                                    |
+| 2     | `0002_sale_finance_link.sql`         | Vínculo entre venda e lançamento financeiro                                                                                                     |
+| 3     | `0003_store_logos.sql`               | Bucket privado e policies das logos                                                                                                             |
+| 4     | `0004_security_and_integrity.sql`    | Isolamento entre lojas, papéis, constraints e funções transacionais de venda/loja                                                               |
+| 5     | `0005_product_variants.sql`          | Variações/tamanhos por produto, com estoque próprio e venda por tamanho                                                                         |
+| 6     | `0006_product_photos.sql`            | Fotos de produto: tabela `product_photos` e bucket privado `product-photos`                                                                     |
+| 7     | `0007_product_photos_policy_fix.sql` | Corrige as policies de insert das fotos (upload recusado por RLS)                                                                               |
+| 8     | `0008_customers_and_receivables.sql` | Clientes, cliente obrigatório na venda, fiado com vencimento e pagamentos parciais                                                              |
+| 9     | `0009_multi_item_sales.sql`          | Venda com vários produtos: RPCs `create_sale_items`/`update_sale_items`                                                                         |
+| 10    | `0010_sale_date_and_due_date.sql`    | Data da venda informável e vencimento do fiado sem data passada                                                                                 |
+| 11    | `0011_public_catalog.sql`            | Catálogo por link: apelido/configuração da loja, visibilidade do produto, função pública `get_public_catalog` e bucket público `catalog-photos` |
 
+A migration `0011` (catálogo por link) pode ser aplicada **antes** da
+versão nova do app, sem janela apertada: as colunas novas nascem com
+padrões seguros (catálogo desligado) e o app antigo as ignora. O app
+novo sem a `0011` também funciona — só não liga o catálogo, e a seção
+na aba Conta avisa que falta a migration.
 A migration `0010` (data da venda informável e vencimento sem
 passado) deve ser aplicada **junto com a versão nova do app, na mesma
 janela, sem venda real no meio** (`db push` ou SQL Editor +
@@ -354,6 +387,17 @@ aplica migrations e seed do zero.
   outra loja a uma venda.
 - Logos ficam em bucket privado (somente JPEG, até 1 MB), acessíveis por
   URL assinada apenas para membros da loja.
+- O catálogo por link é a única superfície pública: a função
+  `get_public_catalog` (security definer, executável por `anon`) só
+  responde para loja com catálogo ligado e só devolve nome/logo,
+  telefone público informado, produtos visíveis com estoque (nome,
+  categoria, cor, preço, tamanhos) e caminhos das cópias públicas de
+  foto/logo. Nenhuma tabela tem policy para `anon`. O bucket público
+  `catalog-photos` guarda só cópias do que está na vitrine, com escrita
+  restrita a quem pode escrever na loja e sem listagem pública;
+  desligar o catálogo apaga as cópias (a página para de responder na
+  hora, mas URL de foto já copiada por alguém só morre quando o arquivo
+  é apagado).
 
 ## Scripts
 
@@ -532,7 +576,7 @@ evita esse problema.
   Expo Go e derruba o app na abertura; atualize para a versão com
   carregamento tardio (no Expo Go o compartilhamento cai para a folha do
   sistema, só com texto). Nos demais casos, confirme que as migrations
-  0001–0010 foram aplicadas, que o `.env` está preenchido e reinicie com
+  0001–0011 foram aplicadas, que o `.env` está preenchido e reinicie com
   `npx expo start -c`.
 - **“O aplicativo ainda não foi conectado ao servidor”**: faltam as
   variáveis `EXPO_PUBLIC_SUPABASE_URL`/`EXPO_PUBLIC_SUPABASE_KEY` no `.env`.
@@ -689,7 +733,7 @@ usuário e a loja recém-criados.
   Library) cobrem formatação/validação de valores, formulário de produto,
   estoque baixo/esgotado, filtro financeiro por período, e-mail, toast,
   compartilhamento no WhatsApp, clientes/fiado, busca de clientes,
-  carrinho de venda com vários itens, exportação CSV (escape de
+  carrinho de venda com vários itens, catálogo por link (apelido/telefone/mensagem de pedido/visibilidade), exportação CSV (escape de
   separador/aspas/quebra de linha, BOM, valores e datas), recibo em
   PDF (HTML e escape de textos do usuário, fiado parcial), calendário próprio e validações
   de data da venda/vencimento, id de requisição, seleção/câmera
@@ -719,7 +763,7 @@ usuário e a loja recém-criados.
   código de produção e contava como 0% de cobertura. Fluxos com Supabase e
   gestos no aparelho continuam dependendo de teste manual.
 
-## Páginas públicas (Play Store)
+## Páginas públicas (Play Store e catálogo)
 
 As páginas exigidas pelo Google Play — política de privacidade e exclusão
 de conta — ficam em `docs/privacidade.html` e `docs/excluir-conta.html` e
@@ -732,3 +776,13 @@ Play Console, são:
 
 Antes de publicar, substitua o marcador `[EMAIL-DE-CONTATO]` nas duas
 páginas pelo e-mail de contato do desenvolvedor.
+
+Na mesma pasta `docs/` fica a página do catálogo por link
+(`loja.html` + `loja.css` + `loja.js`), publicada pelo mesmo GitHub
+Pages. Antes do push que a publica, preencha `docs/catalogo-config.js`
+com a URL e a chave **publicável** do projeto Supabase (os mesmos
+valores `EXPO_PUBLIC_SUPABASE_URL`/`EXPO_PUBLIC_SUPABASE_KEY` do app —
+são públicos por desenho e o RLS/função pública limitam o acesso;
+nunca a chave `service_role`). Sem preencher, a página mostra só o
+estado neutro de catálogo inativo. O link de cada loja é
+`https://rafaelsous.github.io/vitrine-facil/loja.html?loja=<apelido>`.

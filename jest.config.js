@@ -6,6 +6,8 @@ module.exports = {
     "^react-native-safe-area-context$": "<rootDir>/jest/mocks/safe-area-context.js",
     "store/AppStore$": "<rootDir>/jest/mocks/app-store.js",
     "^lucide-react-native$": "<rootDir>/jest/mocks/lucide.js",
+    "^react-native-qrcode-svg$": "<rootDir>/jest/mocks/qrcode-svg.js",
+    "^expo-clipboard$": "<rootDir>/jest/mocks/expo-clipboard.js",
   },
   collectCoverageFrom: [
     "src/lib/**/*.ts",

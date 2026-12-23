@@ -5,6 +5,7 @@ export { Chip } from "./Chip";
 export { EmptyState } from "./EmptyState";
 export { Field } from "./Field";
 export { CollapsibleSection } from "./CollapsibleSection";
+export { ToggleRow } from "./ToggleRow";
 export {
   BottomActionBar,
   ListCountLabel,

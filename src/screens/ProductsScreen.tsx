@@ -24,6 +24,7 @@ import {
   Screen,
   SearchField,
   Title,
+  ToggleRow,
   useCloseOnBlur,
   useListRefreshControl,
   type BlurNavigation,
@@ -85,6 +86,8 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
   const [stockFilter, setStockFilter] = useState<StockFilter>("all");
   const [errors, setErrors] = useState<ProductFormErrors>({});
   const [photoDrafts, setPhotoDrafts] = useState<PhotoDraft[]>([]);
+  // Interruptor do catálogo: padrão ligado, ela desliga o que não quer mostrar.
+  const [visibleInCatalog, setVisibleInCatalog] = useState(true);
   const [removedPhotos, setRemovedPhotos] = useState<{ id: string; path: string }[]>([]);
   const [detailProductId, setDetailProductId] = useState<string>();
 
@@ -120,6 +123,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
     setColor("");
     setPhotoDrafts([]);
     setRemovedPhotos([]);
+    setVisibleInCatalog(true);
     setErrors({});
     setEditingId(undefined);
     setOpen(false);
@@ -166,6 +170,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
         })),
     );
     setRemovedPhotos([]);
+    setVisibleInCatalog(product.visibleInCatalog !== false);
     setErrors({});
     setOpen(true);
   };
@@ -234,6 +239,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
       size: null,
       variants: selectedVariants,
       color: color.trim() || null,
+      visibleInCatalog,
       photoChanges: {
         newUris: photoDrafts.filter((photo) => !photo.existingId).map((photo) => photo.uri),
         removed: removedPhotos,
@@ -268,7 +274,10 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
     });
     if (!confirmed) return;
     void deleteProduct(product.id)
-      .then(() => notifySuccess("Produto excluído."))
+      .then((warning) => {
+        if (warning) notifyWarning(warning);
+        else notifySuccess("Produto excluído.");
+      })
       .catch((error) =>
         notifyError(error instanceof Error ? error.message : "Não foi possível excluir o produto."),
       );
@@ -520,6 +529,17 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
               onAddFromGallery={() => void handleGallery()}
               onAddFromCamera={() => void handleCamera()}
               onRemove={handleRemovePhoto}
+            />
+            <ToggleRow
+              label="Mostrar no catálogo"
+              detail={
+                visibleInCatalog
+                  ? "Aparece no catálogo por link quando ele estiver ligado (produto esgotado some sozinho)."
+                  : "Oculto do catálogo por link; continua normal no app."
+              }
+              value={visibleInCatalog}
+              onValueChange={setVisibleInCatalog}
+              accessibilityLabel="Mostrar produto no catálogo por link"
             />
           </Card>
         </ScrollView>

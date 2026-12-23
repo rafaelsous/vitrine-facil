@@ -418,6 +418,11 @@ export function ProductDetailModal({
         />
       )}
       <InfoRow
+        label="Catálogo por link"
+        value={product.visibleInCatalog === false ? "Oculto" : "Mostrando"}
+        isDark={isDark}
+      />
+      <InfoRow
         label="Fotos"
         value={product.photos.length === 1 ? "1 foto" : `${product.photos.length} fotos`}
         isDark={isDark}

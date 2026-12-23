@@ -23,7 +23,7 @@ export function Field({
   label: string;
   value: string;
   onChangeText: (value: string) => void;
-  keyboardType?: "default" | "numeric" | "decimal-pad" | "email-address";
+  keyboardType?: "default" | "numeric" | "decimal-pad" | "email-address" | "phone-pad";
   placeholder?: string;
   secureTextEntry?: boolean;
   error?: string;
