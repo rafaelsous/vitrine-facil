@@ -91,6 +91,18 @@ describe("ToastViewport", () => {
 });
 
 describe("DateField", () => {
+  // Relógio fixo: sem isso o teste depende do dia real (e do fuso do CI,
+  // que roda em UTC e vira o dia antes do Brasil) — o rótulo do dia ganha
+  // o sufixo "hoje" e a busca exata quebra a cada virada de dia/mês.
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 11, 22, 12));
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   it("formata dd/MM/yyyy", async () => {
     expect(formatDateBR(new Date(2026, 11, 5))).toBe("05/12/2026");
     expect(formatDateBR(new Date(2026, 0, 31))).toBe("31/01/2026");
