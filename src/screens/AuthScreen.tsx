@@ -9,6 +9,7 @@ import { isSupabaseConfigured } from "../lib/supabase";
 import { useApp } from "../store/AppStore";
 import { notifyError, notifyInfo, notifySuccess } from "../lib/toast";
 import { isValidEmail } from "../lib/email";
+import { formatEmailInput } from "../lib/format";
 import { getThemeColors } from "../theme";
 
 type Errors = Partial<Record<"name" | "email" | "password" | "storeName", string>>;
@@ -121,7 +122,7 @@ export function AuthScreen() {
           label="E-mail"
           value={email}
           onChangeText={(value) => {
-            setEmail(value);
+            setEmail(formatEmailInput(value));
             setErrors((current) => ({ ...current, email: undefined }));
           }}
           keyboardType="email-address"

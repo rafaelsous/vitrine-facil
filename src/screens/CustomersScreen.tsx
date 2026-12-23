@@ -24,6 +24,7 @@ import { ListPaginationFooter } from "../components/ListPaginationFooter";
 import { useIncrementalList } from "../components/useIncrementalList";
 import { customerStats, filterCustomersByQuery, formatPhoneInput } from "../lib/customers";
 import { confirmAction } from "../lib/confirm";
+import { dismissKeyboard } from "../lib/keyboard";
 import { customerBalance } from "../lib/receivables";
 import { errorMessage, notifyError, notifySuccess } from "../lib/toast";
 import { Customer, useApp } from "../store/AppStore";
@@ -66,6 +67,9 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
   const refreshControl = useListRefreshControl("Não foi possível atualizar os clientes.");
 
   const reset = () => {
+    // Cancelar/salvar fecha o teclado junto: sem foco restaurado
+    // na busca e sem o pisca da barra inferior ao fechar.
+    dismissKeyboard();
     setName("");
     setPhone("");
     setNotes("");
@@ -154,7 +158,10 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
         accessibilityRole="button"
         accessibilityLabel={`Ver detalhes de ${customer.name}`}
         android_ripple={{ color: colors.selectedSurface }}
-        onPress={() => setDetailCustomerId(customer.id)}
+        onPress={() => {
+          dismissKeyboard();
+          setDetailCustomerId(customer.id);
+        }}
         style={{ borderRadius: 16 }}
       >
         <Card className="mb-4">
@@ -226,16 +233,20 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
 
   return (
     <Screen>
-      {/* Cabeçalho fixo: título e busca não rolam; só a lista rola. */}
-      <Title
-        subtitle={
-          customers.length === 1
-            ? "1 cliente cadastrado"
-            : `${customers.length} clientes cadastrados`
-        }
-      >
-        Clientes
-      </Title>
+      {/* Cabeçalho fixo: título e busca não rolam; só a lista rola.
+          No formulário o título da tela sai e a altura vai para os
+          campos com o teclado aberto. */}
+      {!open && (
+        <Title
+          subtitle={
+            customers.length === 1
+              ? "1 cliente cadastrado"
+              : `${customers.length} clientes cadastrados`
+          }
+        >
+          Clientes
+        </Title>
+      )}
 
       {open ? (
         /* Formulário em modo foco: rola no espaço da lista e a barra
@@ -272,7 +283,7 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
               label="Telefone / WhatsApp"
               value={phone}
               onChangeText={(value) => setPhone(formatPhoneInput(value))}
-              keyboardType="numeric"
+              keyboardType="phone-pad"
               placeholder="Ex.: (11) 98765-4321"
               helperText="Opcional, para cobrar o fiado pelo WhatsApp"
             />

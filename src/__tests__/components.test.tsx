@@ -7,6 +7,7 @@ import { ToastViewport } from "../components/Toast";
 import { SaleDetailModal } from "../components/DetailModals";
 import type { Sale } from "../store/AppStore";
 import { notifyError, notifySuccess, notifyWarning } from "../lib/toast";
+import { Keyboard } from "react-native";
 import { themeColors } from "../theme";
 
 afterEach(async () => {
@@ -87,6 +88,25 @@ describe("ToastViewport", () => {
     expect(screen.getByLabelText("Sucesso: Produto cadastrado.")).toBeTruthy();
     expect(screen.getByLabelText("Atenção: Confira a quantidade.")).toBeTruthy();
     expect(screen.getByLabelText("Erro: Não foi possível salvar.")).toBeTruthy();
+  });
+
+  it("com viewports empilhados, exibe uma vez só e fechar não ressuscita", async () => {
+    // Raiz + modal: antes cada viewport tinha a própria cópia e o
+    // aviso fechado numa janela reaparecia na de trás.
+    const view = await render(
+      <>
+        <ToastViewport isDark={false} />
+        <ToastViewport isDark={false} />
+      </>,
+    );
+    await act(async () => notifyWarning("Aviso único do compartilhamento."));
+    expect(screen.getAllByLabelText("Atenção: Aviso único do compartilhamento.")).toHaveLength(1);
+    const closeButtons = screen.getAllByLabelText("Fechar notificação");
+    await fireEvent.press(closeButtons[closeButtons.length - 1]);
+    expect(screen.queryByLabelText("Atenção: Aviso único do compartilhamento.")).toBeNull();
+    // Janela do topo desmonta (modal fecha): nada reaparece atrás.
+    await view.rerender(<ToastViewport isDark={false} />);
+    expect(screen.queryByLabelText("Atenção: Aviso único do compartilhamento.")).toBeNull();
   });
 });
 
@@ -239,5 +259,53 @@ describe("SaleDetailModal", () => {
         includeHiddenElements: true,
       }).length,
     ).toBeGreaterThanOrEqual(2);
+  });
+
+  it("reabrir o detalhe começa com registrar pagamento fechado e fechar dispensa o teclado", async () => {
+    const dismiss = jest.spyOn(Keyboard, "dismiss").mockImplementation(() => undefined);
+    const sale: Sale = {
+      id: "venda-2",
+      items: [
+        {
+          productId: "produto-1",
+          variantId: null,
+          variantLabel: null,
+          quantity: 1,
+          unitPrice: 100,
+          total: 100,
+        },
+      ],
+      productId: "produto-1",
+      quantity: 1,
+      total: 100,
+      payment: "Fiado",
+      date: "2026-12-22T12:00:00.000Z",
+      customerId: "cliente-1",
+      dueDate: "2027-01-29",
+      amountPaid: 0,
+      payments: [],
+    };
+    const props = {
+      isDark: false,
+      onClose: jest.fn(),
+      onEdit: jest.fn(),
+      onDelete: jest.fn(),
+      onRegisterPayment: jest.fn(async () => 0),
+    };
+    const view = await render(<SaleDetailModal sale={sale} {...props} />);
+    await fireEvent.press(screen.getByText("Registrar pagamento", { includeHiddenElements: true }));
+    expect(screen.getByText(/Valor recebido/, { includeHiddenElements: true })).toBeTruthy();
+    // Fecha (sale some) e reabre a mesma venda: formulário fechado.
+    await view.rerender(<SaleDetailModal sale={undefined} {...props} />);
+    await view.rerender(<SaleDetailModal sale={sale} {...props} />);
+    expect(screen.queryByText(/Valor recebido/, { includeHiddenElements: true })).toBeNull();
+    expect(screen.getByText("Registrar pagamento", { includeHiddenElements: true })).toBeTruthy();
+    // Fechar dispensa o teclado: foco não volta para a busca atrás.
+    await fireEvent.press(
+      screen.getByLabelText("Fechar detalhes", { includeHiddenElements: true }),
+    );
+    expect(dismiss).toHaveBeenCalled();
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    dismiss.mockRestore();
   });
 });

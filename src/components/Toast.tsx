@@ -3,10 +3,8 @@ import { Animated, Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CheckCircle2, CircleAlert, Info, TriangleAlert, X } from "lucide-react-native";
 
-import { subscribeToasts, type ToastItem, type ToastType } from "../lib/toast";
+import { dismissToast, subscribeToasts, type ToastItem, type ToastType } from "../lib/toast";
 import { getThemeColors } from "../theme";
-
-const MAX_VISIBLE = 3;
 
 /** Aparência de cada tipo: ícone Lucide, cor de destaque e rótulo. */
 function toastAppearance(type: ToastType, isDark: boolean) {
@@ -39,12 +37,10 @@ function ToastCard({
       useNativeDriver: true,
     });
     animation.start();
-    const timer = setTimeout(() => onDismiss(toast.id), toast.duration);
-    return () => {
-      animation.stop();
-      clearTimeout(timer);
-    };
-  }, [onDismiss, progress, toast.duration, toast.id]);
+    // Sem timer aqui: a expiração é central (lib/toast), uma vez só,
+    // mesmo com vários viewports montados em janelas empilhadas.
+    return () => animation.stop();
+  }, [progress]);
 
   return (
     <Animated.View
@@ -99,26 +95,48 @@ function ToastCard({
 }
 
 /**
+ * Registro dos viewports montados, em ordem de montagem: só o da
+ * janela do topo (último montado — modal sobre a raiz, modal sobre
+ * modal) exibe a pilha central. Os de trás ficam quietos; quando o
+ * do topo desmonta, o seguinte assume o que ainda estiver ativo,
+ * sem duplicar nem ressuscitar toast já fechado/expirado.
+ */
+let nextViewportSeq = 1;
+const mountedViewports = new Set<number>();
+const viewportListeners = new Set<() => void>();
+
+function notifyViewportChange() {
+  viewportListeners.forEach((listener) => listener());
+}
+
+/**
  * Pilha de toasts no topo da tela. Renderizar na raiz do app E dentro
  * de cada Modal de tela cheia: o Modal é uma janela nativa separada e
  * cobre o viewport da raiz, escondendo o aviso enquanto está aberto.
+ * A pilha é central (lib/toast) e só o viewport do topo exibe, então
+ * cada aviso aparece uma única vez.
  */
 export function ToastViewport({ isDark }: Readonly<{ isDark: boolean }>) {
   const insets = useSafeAreaInsets();
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [seq] = useState(() => nextViewportSeq++);
+  const [, setRegistryTick] = useState(0);
 
-  useEffect(
-    () =>
-      subscribeToasts((toast) =>
-        setToasts((current) => [...current.slice(-(MAX_VISIBLE - 1)), toast]),
-      ),
-    [],
-  );
+  useEffect(() => subscribeToasts(setToasts), []);
+  useEffect(() => {
+    mountedViewports.add(seq);
+    const listener = () => setRegistryTick((tick) => tick + 1);
+    viewportListeners.add(listener);
+    notifyViewportChange();
+    return () => {
+      mountedViewports.delete(seq);
+      viewportListeners.delete(listener);
+      notifyViewportChange();
+    };
+  }, [seq]);
 
-  const dismiss = (id: number) =>
-    setToasts((current) => current.filter((toast) => toast.id !== id));
-
-  if (toasts.length === 0) return null;
+  const isTopmost = seq === Math.max(...mountedViewports);
+  if (!isTopmost || toasts.length === 0) return null;
 
   return (
     <View
@@ -134,7 +152,7 @@ export function ToastViewport({ isDark }: Readonly<{ isDark: boolean }>) {
       }}
     >
       {toasts.map((toast) => (
-        <ToastCard key={toast.id} toast={toast} isDark={isDark} onDismiss={dismiss} />
+        <ToastCard key={toast.id} toast={toast} isDark={isDark} onDismiss={dismissToast} />
       ))}
     </View>
   );

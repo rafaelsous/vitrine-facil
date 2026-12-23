@@ -1,14 +1,13 @@
 import { useMemo, useState } from "react";
 import {
-  FlatList,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   Text,
   TextInput,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -40,6 +39,8 @@ import {
   todayStart,
 } from "../lib/calendar";
 import { createRequestId } from "../lib/id";
+import { ModalKeyboardContainer } from "./AppKeyboardAvoidingView";
+import { dismissKeyboard, bottomInsetPadding } from "../lib/keyboard";
 import {
   addCartItem,
   cartAvailableToAdd,
@@ -451,6 +452,7 @@ function SaleFormHeader({
           placeholderTextColor={colors.placeholder}
           accessibilityLabel="Buscar produtos para vender"
           returnKeyType="search"
+          autoCorrect={false}
           className="min-h-[56px] flex-1 px-3 py-3 text-base"
           style={{ color: colors.text }}
         />
@@ -467,7 +469,7 @@ function SaleFormHeader({
           </Pressable>
         ) : null}
       </View>
-      {/* ScrollView simples, não FlatList aninhada. */}
+      {/* Chips em ScrollView horizontal simples. */}
       <ScrollView
         horizontal
         nestedScrollEnabled
@@ -486,6 +488,29 @@ function SaleFormHeader({
       </ScrollView>
       <ListCountLabel visibleCount={visibleCount} totalCount={totalCount} itemLabel="produtos" />
     </>
+  );
+}
+
+/** Estado vazio da lista de produtos da venda. */
+function SaleProductsEmptyState({
+  hasProducts,
+  onClearFilter,
+}: Readonly<{ hasProducts: boolean; onClearFilter: () => void }>) {
+  if (!hasProducts) {
+    return (
+      <EmptyState
+        title="Nenhum produto cadastrado"
+        message="Cadastre produtos na aba Produtos para começar a vender."
+      />
+    );
+  }
+  return (
+    <EmptyState
+      title="Nada encontrado"
+      message="Nenhum produto combina com a busca ou categoria selecionada."
+      actionLabel="Limpar busca e filtro"
+      onAction={onClearFilter}
+    />
   );
 }
 
@@ -535,7 +560,8 @@ function SaleFormFooterBar({
       style={{
         borderColor: colors.border,
         backgroundColor: colors.surface,
-        paddingBottom: Math.max(insets.bottom, 16),
+        paddingBottom: bottomInsetPadding(insets.bottom, 16),
+        flexShrink: 0,
       }}
     >
       <View className="mb-3 flex-row items-center justify-between gap-3">
@@ -876,6 +902,8 @@ export function SaleFormModal({
       else await addSale(sale);
       // Fecha antes de avisar, para o sucesso nascer já na tela de
       // trás e ficar legível pelo tempo todo (ver ShareProductModal).
+      // Dismiss junto: a lista atrás não pode herdar o foco/teclado.
+      dismissKeyboard();
       onSaved();
       notifySuccess(
         saleSuccessMessage({
@@ -897,14 +925,29 @@ export function SaleFormModal({
     }
   };
 
+  // Fechar sempre com dismiss antes: sem isso o foco voltava para a
+  // busca da tela de Vendas atrás do modal e o teclado reabria.
+  const close = () => {
+    dismissKeyboard();
+    onClose();
+  };
+
+  // Paginação da ScrollView: perto do fim, carrega a próxima página
+  // (o botão "Carregar mais" do rodapé da lista continua valendo).
+  const handleProductsScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 480) {
+      productList.loadMore();
+    }
+  };
+
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      {/* KAV: o teclado não cobre campos nem o rodapé de confirmar. */}
-      <KeyboardAvoidingView
-        className="flex-1"
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        style={{ backgroundColor: colors.background }}
-      >
+    <Modal visible={visible} animationType="slide" onRequestClose={close}>
+      {/* Altura explícita janela menos teclado (ModalKeyboardContainer)
+          e lista de produtos em ScrollView comum: dentro de Modal no
+          Expo Go nem flex nem resize sustentam a altura (prints de
+          2026-12-23, registrar/editar venda). */}
+      <ModalKeyboardContainer style={{ backgroundColor: colors.background }}>
         <View
           className="flex-row items-center justify-between px-5 pb-2"
           style={{ paddingTop: Math.max(insets.top, 16) + 8 }}
@@ -919,7 +962,7 @@ export function SaleFormModal({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Fechar formulário de venda"
-            onPress={onClose}
+            onPress={close}
             className="min-h-[48px] min-w-[48px] items-center justify-center rounded-full border"
             style={{ borderColor: colors.inputBorder, backgroundColor: colors.surface }}
           >
@@ -927,88 +970,86 @@ export function SaleFormModal({
           </Pressable>
         </View>
 
-        <FlatList
-          // flex: 1: a lista encolhe e o rodapé fica no fluxo, visível.
+        {/* Busca/filtros fixos (padrão das telas de lista): fora da
+            área rolável, focar a busca não rola nem esmaga o
+            cabeçalho; só os produtos rolam no espaço restante. */}
+        <View className="px-5">
+          <SaleFormHeader
+            query={query}
+            categories={categories}
+            category={category}
+            isDark={isDark}
+            visibleCount={productList.visibleCount}
+            totalCount={productList.totalCount}
+            onChangeQuery={setQuery}
+            onChangeCategory={setCategory}
+          />
+        </View>
+
+        {/* ScrollView comum, NÃO FlatList: a janela virtualizada da
+            FlatList colapsava no resize do teclado dentro do modal
+            (lista invisível, rodapé logo abaixo do cabeçalho e vão
+            vazio até o teclado — prints de 2026-12-23, mesmo com flex
+            explícito em toda a cadeia). A paginação 20 em 20 continua:
+            só os itens visíveis são renderizados, carregando mais ao
+            rolar perto do fim ou pelo botão "Carregar mais". */}
+        <ScrollView
           style={{ flex: 1 }}
-          className="px-5"
-          data={productList.visibleItems}
-          onEndReached={productList.loadMore}
-          onEndReachedThreshold={0.4}
-          keyExtractor={(item) => item.id}
-          renderItem={({ item }) => (
-            <SaleProductRow
-              item={item}
-              inCartQuantity={cart
-                .filter((cartItem) => cartItem.productId === item.id)
-                .reduce((sum, cartItem) => sum + cartItem.quantity, 0)}
-              isOut={productIsOut(item)}
-              isDark={isDark}
-              onSelect={() => addProductToCart(item)}
-            />
-          )}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           nestedScrollEnabled
-          removeClippedSubviews={false}
-          contentContainerStyle={{ paddingBottom: 24 }}
-          ListHeaderComponent={
-            <SaleFormHeader
-              query={query}
-              categories={categories}
-              category={category}
-              isDark={isDark}
-              visibleCount={productList.visibleCount}
-              totalCount={productList.totalCount}
-              onChangeQuery={setQuery}
-              onChangeCategory={setCategory}
-            />
-          }
-          ListEmptyComponent={
-            products.length === 0 ? (
-              <EmptyState
-                title="Nenhum produto cadastrado"
-                message="Cadastre produtos na aba Produtos para começar a vender."
-              />
-            ) : (
-              <EmptyState
-                title="Nada encontrado"
-                message="Nenhum produto combina com a busca ou categoria selecionada."
-                actionLabel="Limpar busca e filtro"
-                onAction={() => {
-                  setQuery("");
-                  setCategory("Todas");
-                }}
-              />
-            )
-          }
-          ListFooterComponent={
-            <SaleFormFields
-              productList={productList}
-              cart={cart}
-              productsById={productsById}
-              restored={restored}
-              customerName={selectedCustomer?.name}
-              saleDate={saleDate}
-              payment={payment}
-              dueDate={dueDate}
-              isDark={isDark}
-              onChangeCart={(nextCart) => {
-                setFeedback(null);
-                setCart(nextCart);
-              }}
-              onPickCustomer={() => setCustomerPickerOpen(true)}
-              onChangeSaleDate={(date) => {
-                setFeedback(null);
-                setSaleDate(date);
-              }}
-              onChangePayment={changePayment}
-              onChangeDueDate={(date) => {
-                setFeedback(null);
-                setDueDate(date);
+          scrollEventThrottle={200}
+          onScroll={handleProductsScroll}
+          contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
+        >
+          {productList.visibleItems.length === 0 ? (
+            <SaleProductsEmptyState
+              hasProducts={products.length > 0}
+              onClearFilter={() => {
+                setQuery("");
+                setCategory("Todas");
               }}
             />
-          }
-        />
+          ) : (
+            productList.visibleItems.map((item) => (
+              <SaleProductRow
+                key={item.id}
+                item={item}
+                inCartQuantity={cart
+                  .filter((cartItem) => cartItem.productId === item.id)
+                  .reduce((sum, cartItem) => sum + cartItem.quantity, 0)}
+                isOut={productIsOut(item)}
+                isDark={isDark}
+                onSelect={() => addProductToCart(item)}
+              />
+            ))
+          )}
+          <SaleFormFields
+            productList={productList}
+            cart={cart}
+            productsById={productsById}
+            restored={restored}
+            customerName={selectedCustomer?.name}
+            saleDate={saleDate}
+            payment={payment}
+            dueDate={dueDate}
+            isDark={isDark}
+            onChangeCart={(nextCart) => {
+              setFeedback(null);
+              setCart(nextCart);
+            }}
+            onPickCustomer={() => setCustomerPickerOpen(true)}
+            onChangeSaleDate={(date) => {
+              setFeedback(null);
+              setSaleDate(date);
+            }}
+            onChangePayment={changePayment}
+            onChangeDueDate={(date) => {
+              setFeedback(null);
+              setDueDate(date);
+            }}
+          />
+        </ScrollView>
 
         {/* Rodapé no fluxo: total sempre visível e botões lado a lado. */}
         <SaleFormFooterBar
@@ -1020,7 +1061,7 @@ export function SaleFormModal({
           saving={saving}
           isDark={isDark}
           onConfirm={() => void save()}
-          onCancel={onClose}
+          onCancel={close}
         />
 
         <CustomerPickerModal
@@ -1037,7 +1078,7 @@ export function SaleFormModal({
           }}
           onQuickAdd={addCustomer}
         />
-      </KeyboardAvoidingView>
+      </ModalKeyboardContainer>
       {/* Toast dentro do modal: o da raiz fica atrás da janela nativa
           do Modal, então erro ao salvar a venda não aparecia e a tela
           parecia travar aberta sem explicação. */}

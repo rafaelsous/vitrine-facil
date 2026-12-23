@@ -16,6 +16,7 @@ export function Field({
   helperText,
   required = false,
   autoCapitalize,
+  autoCorrect,
   autoComplete,
   returnKeyType,
   onSubmitEditing,
@@ -23,13 +24,14 @@ export function Field({
   label: string;
   value: string;
   onChangeText: (value: string) => void;
-  keyboardType?: "default" | "numeric" | "decimal-pad" | "email-address" | "phone-pad";
+  keyboardType?: "default" | "number-pad" | "decimal-pad" | "email-address" | "phone-pad" | "url";
   placeholder?: string;
   secureTextEntry?: boolean;
   error?: string;
   helperText?: string;
   required?: boolean;
   autoCapitalize?: "none" | "sentences" | "words" | "characters";
+  autoCorrect?: boolean;
   autoComplete?: "email" | "password" | "name" | "off";
   returnKeyType?: "done" | "next" | "search";
   onSubmitEditing?: () => void;
@@ -37,6 +39,10 @@ export function Field({
   const { isDark } = useApp();
   const colors = getThemeColors(isDark);
   const [passwordVisible, setPasswordVisible] = useState(false);
+  let textContentType: "password" | "emailAddress" | "telephoneNumber" | undefined;
+  if (secureTextEntry) textContentType = "password";
+  else if (keyboardType === "email-address") textContentType = "emailAddress";
+  else if (keyboardType === "phone-pad") textContentType = "telephoneNumber";
 
   let feedback: React.ReactNode = null;
   if (error) {
@@ -80,8 +86,12 @@ export function Field({
           placeholderTextColor={colors.placeholder}
           accessibilityLabel={label}
           accessibilityHint={error ?? helperText}
-          autoCapitalize={autoCapitalize}
+          autoCapitalize={autoCapitalize ?? (keyboardType === "default" ? undefined : "none")}
+          // Correção automática só em texto livre: em e-mail, senha,
+          // telefone e números ela só atrapalha o dado.
+          autoCorrect={autoCorrect ?? (keyboardType === "default" && !secureTextEntry)}
           autoComplete={autoComplete}
+          textContentType={textContentType}
           returnKeyType={returnKeyType}
           onSubmitEditing={onSubmitEditing}
           className="min-h-[56px] flex-1 py-3 text-base"

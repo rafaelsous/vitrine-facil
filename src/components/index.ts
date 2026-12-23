@@ -17,6 +17,7 @@ export {
 export { Screen } from "./Screen";
 export { Title } from "./Title";
 export {
+  formatIntegerInput,
   formatMoneyInput,
   money,
   moneyInputValue,

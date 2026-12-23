@@ -4,6 +4,7 @@ import { TriangleAlert } from "lucide-react-native";
 import { ConfirmRequest, subscribeConfirmRequests } from "../lib/confirm";
 import { getThemeColors } from "../theme";
 import { ActionButtonPair } from "./Button";
+import { dismissKeyboard } from "../lib/keyboard";
 
 /**
  * Popup de confirmação no visual do app (tema claro/escuro), no lugar
@@ -29,6 +30,9 @@ export function ConfirmDialogViewport({ isDark }: Readonly<{ isDark: boolean }>)
   if (!current) return null;
 
   const finish = (confirmed: boolean) => {
+    // Sem dismiss, cancelar a exclusão devolvia o foco para a busca
+    // da lista atrás do diálogo e o teclado reabria sozinho.
+    dismissKeyboard();
     setQueue((previous) => previous.slice(1));
     current.resolve(confirmed);
   };

@@ -12,6 +12,7 @@
  * {store_id}/{product_id}/{arquivo}.jpg.
  */
 import { money, slugify } from "./format";
+import { formatPhoneInput } from "./customers";
 import { isLowStock } from "./stock";
 
 /**
@@ -227,4 +228,37 @@ export function catalogProductPrefix(storeId: string, productId: string): string
 /** Pasta de todas as cópias públicas da loja (desligar apaga tudo). */
 export function catalogStorePrefix(storeId: string): string {
   return storeId;
+}
+
+/**
+ * Máscara do apelido enquanto digita: minúsculas sem acento, espaços e
+ * símbolos viram hífen, no máximo 30 caracteres. Hífen no fim é
+ * preservado durante a digitação ("ana-" a caminho de "ana-modas");
+ * a validação final continua sendo a de validateCatalogSlug.
+ */
+export function formatCatalogSlugInput(value: string): string {
+  const slug = slugify(value).slice(0, CATALOG_SLUG_MAX_LENGTH);
+  if (
+    /[\s_-]$/.test(value) &&
+    slug &&
+    !slug.endsWith("-") &&
+    slug.length < CATALOG_SLUG_MAX_LENGTH
+  ) {
+    return `${slug}-`;
+  }
+  return slug;
+}
+
+/**
+ * Máscara do WhatsApp público enquanto digita: número brasileiro ganha
+ * a máscara (DD) 9XXXX-XXXX; entrada internacional explícita (+55...,
+ * 0055...) fica como digitada, para a máscara nacional não mutilar o
+ * DDI. O valor salvo continua só dígitos com DDI
+ * (normalizeCatalogPhone).
+ */
+export function formatCatalogPhoneInput(value: string): string {
+  const trimmed = value.trimStart();
+  const digits = value.replace(/\D/g, "");
+  if (trimmed.startsWith("+") || digits.startsWith("00")) return value;
+  return formatPhoneInput(value);
 }

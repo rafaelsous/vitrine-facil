@@ -22,6 +22,7 @@ import { SaleFormModal } from "../components/SaleFormModal";
 import { ListPaginationFooter } from "../components/ListPaginationFooter";
 import { useIncrementalList } from "../components/useIncrementalList";
 import { confirmAction } from "../lib/confirm";
+import { dismissKeyboard } from "../lib/keyboard";
 import { saleItemsSummary } from "../lib/saleCart";
 import { notifyError, notifySuccess, notifyWarning } from "../lib/toast";
 import { Sale, useApp } from "../store/AppStore";
@@ -178,6 +179,7 @@ export function SalesScreen({
       navigation?.navigate("Produtos");
       return;
     }
+    dismissKeyboard();
     setEditingSale(null);
     setFormOpen(true);
   };
@@ -253,7 +255,10 @@ export function SalesScreen({
             productName={productNameOf(item)}
             customerName={customerNameOf(item)}
             isDark={isDark}
-            onPress={() => setDetailSaleId(item.id)}
+            onPress={() => {
+              dismissKeyboard();
+              setDetailSaleId(item.id);
+            }}
           />
         )}
         keyboardShouldPersistTaps="handled"

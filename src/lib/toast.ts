@@ -18,13 +18,39 @@ export type ToastItem = {
   duration: number;
 };
 
-type Listener = (toast: ToastItem) => void;
+type Listener = (toasts: ToastItem[]) => void;
 const listeners = new Set<Listener>();
 let nextId = 1;
 
+/**
+ * Pilha central única de toasts. Antes cada ToastViewport (raiz,
+ * detalhe, modal) guardava a própria cópia: fechar o aviso numa
+ * janela fazia a cópia da janela de trás reaparecer depois (ex.:
+ * aviso do compartilhamento voltando ao abrir Editar produto).
+ * Agora o toast existe uma vez só: fechar/expirar remove para
+ * todas as janelas, e só o viewport da janela do topo exibe.
+ */
+const MAX_VISIBLE = 3;
+let activeToasts: ToastItem[] = [];
+const timers = new Map<number, ReturnType<typeof setTimeout>>();
+
+function emit() {
+  listeners.forEach((listener) => listener(activeToasts));
+}
+
 export function subscribeToasts(listener: Listener): () => void {
   listeners.add(listener);
+  listener(activeToasts);
   return () => listeners.delete(listener);
+}
+
+export function dismissToast(id: number) {
+  const timer = timers.get(id);
+  if (timer) clearTimeout(timer);
+  timers.delete(id);
+  if (!activeToasts.some((toast) => toast.id === id)) return;
+  activeToasts = activeToasts.filter((toast) => toast.id !== id);
+  emit();
 }
 
 /**
@@ -44,7 +70,20 @@ function notify(type: ToastType, message: string, baseDuration: number) {
     message,
     duration: readableDuration(baseDuration, message),
   };
-  listeners.forEach((listener) => listener(toast));
+  // Expiração central: o tempo corre uma vez só, mesmo que o toast
+  // mude de janela (modal abre/fecha por cima dele).
+  const timer = setTimeout(() => dismissToast(toast.id), toast.duration);
+  // Não segurar o processo (testes/Node) só pelo timer do toast.
+  (timer as { unref?: () => void }).unref?.();
+  timers.set(toast.id, timer);
+  const overflow = activeToasts.slice(0, Math.max(0, activeToasts.length - (MAX_VISIBLE - 1)));
+  overflow.forEach((old) => {
+    const timer = timers.get(old.id);
+    if (timer) clearTimeout(timer);
+    timers.delete(old.id);
+  });
+  activeToasts = [...activeToasts.slice(-(MAX_VISIBLE - 1)), toast];
+  emit();
 }
 
 export function notifySuccess(message: string) {

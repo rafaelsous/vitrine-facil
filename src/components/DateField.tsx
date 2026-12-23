@@ -19,6 +19,7 @@ import {
 import { getThemeColors, type ThemeColors } from "../theme";
 import { useApp } from "../store/AppStore";
 import { ActionButtonPair } from "./Button";
+import { dismissKeyboard, bottomInsetPadding } from "../lib/keyboard";
 import { ToastViewport } from "./Toast";
 
 /** Data no padrão brasileiro: dd/MM/yyyy. */
@@ -222,7 +223,7 @@ function CalendarSheet(props: Readonly<CalendarSheetProps>) {
             borderColor: colors.border,
             paddingHorizontal: 20,
             paddingTop: 10,
-            paddingBottom: Math.max(insets.bottom, 18),
+            paddingBottom: bottomInsetPadding(insets.bottom, 18),
             shadowColor: "#000",
             shadowOffset: { width: 0, height: -6 },
             shadowOpacity: 0.22,
@@ -351,7 +352,12 @@ export function DateField({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${label}: ${value ? formatDateBR(value) : "não selecionada"}. Toque para abrir o calendário.`}
-        onPress={() => setOpen(true)}
+        onPress={() => {
+          // Fecha o teclado antes da folha: ao voltar, o foco não
+          // retorna ao campo anterior reabrindo o teclado.
+          dismissKeyboard();
+          setOpen(true);
+        }}
         className="min-h-[56px] flex-row items-center gap-2 rounded-3xl border px-4 py-3"
         style={{ backgroundColor: colors.surface, borderColor: colors.inputBorder }}
       >

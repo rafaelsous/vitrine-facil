@@ -96,6 +96,7 @@ export function SearchField({
         placeholderTextColor={colors.placeholder}
         accessibilityLabel={accessibilityLabel}
         returnKeyType="search"
+        autoCorrect={false}
         className="min-h-[56px] flex-1 px-3 py-3 text-base"
         style={{ color: colors.text }}
       />
@@ -128,7 +129,7 @@ export function BottomActionBar({ children }: Readonly<{ children: React.ReactNo
   return (
     <View
       className="-mx-5 border-t px-5 pb-4 pt-3"
-      style={{ backgroundColor: colors.surface, borderColor: colors.border }}
+      style={{ backgroundColor: colors.surface, borderColor: colors.border, flexShrink: 0 }}
     >
       {children}
     </View>

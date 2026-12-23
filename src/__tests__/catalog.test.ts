@@ -9,6 +9,8 @@ import {
   catalogVariants,
   catalogWhatsAppLink,
   formatCatalogPhone,
+  formatCatalogPhoneInput,
+  formatCatalogSlugInput,
   isProductInCatalog,
   isValidCatalogSlug,
   normalizeCatalogPhone,
@@ -173,5 +175,22 @@ describe("caminhos das cópias públicas", () => {
     );
     expect(catalogProductPrefix("loja1", "prod1")).toBe("loja1/prod1");
     expect(catalogStorePrefix("loja1")).toBe("loja1");
+  });
+});
+
+describe("máscaras do catálogo ao digitar", () => {
+  it("slug: minúsculas sem acento, espaço vira hífen, hífen final preservado", () => {
+    expect(formatCatalogSlugInput("Ana Modas")).toBe("ana-modas");
+    expect(formatCatalogSlugInput("Ana ")).toBe("ana-");
+    expect(formatCatalogSlugInput("Calçados & Cia")).toBe("calcados-cia");
+    expect(
+      formatCatalogSlugInput("uma loja com nome bem comprido mesmo").length,
+    ).toBeLessThanOrEqual(30);
+  });
+
+  it("telefone: brasileiro ganha máscara, internacional fica como digitado", () => {
+    expect(formatCatalogPhoneInput("11987654321")).toBe("(11) 98765-4321");
+    expect(formatCatalogPhoneInput("+55 11 98765-4321")).toBe("+55 11 98765-4321");
+    expect(normalizeCatalogPhone(formatCatalogPhoneInput("11987654321"))).toBe("5511987654321");
   });
 });

@@ -12,6 +12,8 @@ import {
   CATALOG_STOCK_DISPLAY_LABEL,
   catalogLink,
   formatCatalogPhone,
+  formatCatalogPhoneInput,
+  formatCatalogSlugInput,
   isValidCatalogSlug,
   normalizeCatalogPhone,
   suggestCatalogSlug,
@@ -358,7 +360,7 @@ export function CatalogSection({
         onChangeText={(value) => {
           markDirty();
           setSlugTouched(true);
-          setSlug(value);
+          setSlug(formatCatalogSlugInput(value));
         }}
         placeholder="Ex.: ana-modas"
         helperText={slugError ? undefined : `Seu link fica: ${catalogLink(slug.trim())}`}
@@ -378,7 +380,7 @@ export function CatalogSection({
         onChangeText={(value) => {
           markDirty();
           setPhoneTouched(true);
-          setPhone(value);
+          setPhone(formatCatalogPhoneInput(value));
         }}
         placeholder="Ex.: (11) 98765-4321"
         keyboardType="phone-pad"

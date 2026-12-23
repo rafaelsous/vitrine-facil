@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { KeyboardAvoidingView, Modal, Platform, Share, Text, TextInput, View } from "react-native";
+import { Modal, Share, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as FileSystem from "expo-file-system/legacy";
 
@@ -10,6 +10,8 @@ import type { Product } from "../store/AppStore";
 import { getThemeColors } from "../theme";
 import { ActionButtonPair } from "./Button";
 import { ToastViewport } from "./Toast";
+import { ModalKeyboardContainer } from "./AppKeyboardAvoidingView";
+import { dismissKeyboard, bottomInsetPadding } from "../lib/keyboard";
 
 type Props = {
   product: Product;
@@ -74,6 +76,8 @@ export function ShareProductModal({ product, isDark, onClose }: Readonly<Props>)
           ...(url ? { url, type: "image/jpeg" } : {}),
         });
         if (!result.success) return; // cancelou no WhatsApp: sem aviso
+        dismissKeyboard();
+        dismissKeyboard();
         onClose();
       } catch (error) {
         // Defesa extra: se o nativo sumir mesmo após a detecção, cai
@@ -96,17 +100,21 @@ export function ShareProductModal({ product, isDark, onClose }: Readonly<Props>)
   }
 
   return (
-    <Modal visible animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        className="flex-1"
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        style={{ backgroundColor: colors.background }}
-      >
+    <Modal
+      visible
+      animationType="slide"
+      onRequestClose={() => {
+        dismissKeyboard();
+        onClose();
+      }}
+    >
+      <ModalKeyboardContainer style={{ backgroundColor: colors.background }}>
         <View
-          className="flex-1 px-5"
+          className="px-5"
           style={{
+            flex: 1,
             paddingTop: Math.max(insets.top, 16) + 8,
-            paddingBottom: Math.max(insets.bottom, 16) + 8,
+            paddingBottom: bottomInsetPadding(insets.bottom, 16) + 8,
           }}
         >
           <Text
@@ -127,7 +135,7 @@ export function ShareProductModal({ product, isDark, onClose }: Readonly<Props>)
             onChangeText={setMessage}
             multiline
             textAlignVertical="top"
-            className="mt-4 min-h-[180px] rounded-3xl border px-4 py-3 text-base"
+            className="mt-4 min-h-[80px] flex-1 rounded-3xl border px-4 py-3 text-base"
             style={{
               color: colors.text,
               borderColor: colors.inputBorder,
@@ -144,11 +152,18 @@ export function ShareProductModal({ product, isDark, onClose }: Readonly<Props>)
                 loading: sharing,
                 disabled: !message.trim(),
               }}
-              secondary={{ label: "Cancelar", onPress: onClose, disabled: sharing }}
+              secondary={{
+                label: "Cancelar",
+                onPress: () => {
+                  dismissKeyboard();
+                  onClose();
+                },
+                disabled: sharing,
+              }}
             />
           </View>
         </View>
-      </KeyboardAvoidingView>
+      </ModalKeyboardContainer>
       {/* Toast dentro do modal: sem ele, o erro ao abrir o WhatsApp
           aparece atrás desta janela e expira sem ser visto. */}
       <ToastViewport isDark={isDark} />

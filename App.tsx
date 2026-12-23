@@ -20,6 +20,7 @@ import { ConfirmDialogViewport } from "./src/components/ConfirmDialog";
 import { ToastViewport } from "./src/components/Toast";
 import { AppProvider, useApp } from "./src/store/AppStore";
 import { getThemeColors } from "./src/theme";
+import { bottomInsetPadding } from "./src/lib/keyboard";
 
 export type RootTabParamList = {
   Início: undefined;
@@ -58,13 +59,17 @@ function Navigation() {
       <Tabs.Navigator
         screenOptions={{
           headerShown: false,
+          // Sem tabBarHideOnKeyboard: esconder/mostrar a tab bar a
+          // cada teclado causava relayout (tela piscando). Com
+          // softwareKeyboardLayoutMode="resize" a janela redimensiona
+          // e a tab bar fica acima do teclado, sem compensação manual.
           tabBarActiveTintColor: colors.tabActive,
           tabBarInactiveTintColor: colors.tabInactive,
           tabBarStyle: {
             backgroundColor: colors.tabBar,
             borderTopColor: colors.border,
-            height: 64 + insets.bottom,
-            paddingBottom: Math.max(insets.bottom, 8),
+            height: 64 + bottomInsetPadding(insets.bottom, 0),
+            paddingBottom: bottomInsetPadding(insets.bottom, 8),
             paddingTop: 8,
           },
           // 6 abas: fonte menor e sem respiro lateral para o rótulo

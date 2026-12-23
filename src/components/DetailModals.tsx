@@ -3,9 +3,7 @@ import {
   Dimensions,
   FlatList,
   Image,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -37,6 +35,8 @@ import { ActionButtonPair, Button } from "./Button";
 import { ProductThumbnail } from "./ProductThumbnail";
 import { ShareProductModal } from "./ShareProductModal";
 import { ToastViewport } from "./Toast";
+import { ModalKeyboardContainer } from "./AppKeyboardAvoidingView";
+import { dismissKeyboard, bottomInsetPadding } from "../lib/keyboard";
 
 type ShellProps = {
   visible: boolean;
@@ -71,24 +71,46 @@ function DetailShell({
 }: Readonly<ShellProps>) {
   const colors = getThemeColors(isDark);
   const insets = useSafeAreaInsets();
-  const scrollRef = useRef<{ scrollToEnd: (options?: { animated?: boolean }) => void }>(null);
+  const scrollRef = useRef<{
+    scrollTo: (options: { y: number; animated?: boolean }) => void;
+    scrollToEnd: (options?: { animated?: boolean }) => void;
+  }>(null);
+  // Só rola para o fim quando o sinal MUDA depois da abertura. O
+  // valor inicial (herdado de uma abertura anterior, ex.: formulário
+  // de pagamento) não pode fazer o detalhe abrir rolado para o fim.
+  const previousSignalRef = useRef(scrollToEndSignal);
   useEffect(() => {
-    if (scrollToEndSignal > 0) {
+    if (scrollToEndSignal !== previousSignalRef.current) {
+      previousSignalRef.current = scrollToEndSignal;
       // Pequeno atraso para o formulário entrar na árvore antes de rolar.
       const timer = setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
       return () => clearTimeout(timer);
     }
     return undefined;
   }, [scrollToEndSignal]);
+  // Detalhe sempre abre no topo.
+  useEffect(() => {
+    if (visible) scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [visible]);
+  // Fechar/editar/excluir com teclado aberto: dismiss antes, senão o
+  // foco volta para a busca da lista atrás e o teclado reabre.
+  const handleClose = () => {
+    dismissKeyboard();
+    onClose();
+  };
+  const handleEdit = () => {
+    dismissKeyboard();
+    onEdit();
+  };
+  const handleDelete = () => {
+    dismissKeyboard();
+    onDelete();
+  };
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      {/* Sem KeyboardAvoidingView, o teclado cobria o formulário de
-          pagamento e os botões do rodapé dentro do modal. */}
-      <KeyboardAvoidingView
-        className="flex-1"
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        style={{ backgroundColor: colors.background }}
-      >
+    <Modal visible={visible} animationType="slide" onRequestClose={handleClose}>
+      {/* Altura explícita janela menos teclado: sem isso o teclado
+          cobria o formulário de pagamento e o rodapé do modal. */}
+      <ModalKeyboardContainer style={{ backgroundColor: colors.background }}>
         <View
           className="flex-row items-center justify-between px-5 pb-2"
           style={{ paddingTop: Math.max(insets.top, 16) + 8 }}
@@ -103,7 +125,7 @@ function DetailShell({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Fechar detalhes"
-            onPress={onClose}
+            onPress={handleClose}
             className="min-h-[48px] min-w-[48px] items-center justify-center rounded-full border"
             style={{ borderColor: colors.inputBorder, backgroundColor: colors.surface }}
           >
@@ -112,11 +134,10 @@ function DetailShell({
         </View>
         <ScrollView
           ref={scrollRef as never}
-          className="flex-1 px-5"
+          style={{ flex: 1, paddingHorizontal: 20 }}
           contentContainerStyle={{ paddingBottom: 32 }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
-          automaticallyAdjustKeyboardInsets
         >
           {children}
         </ScrollView>
@@ -125,7 +146,8 @@ function DetailShell({
           style={{
             borderColor: colors.border,
             backgroundColor: colors.surface,
-            paddingBottom: Math.max(insets.bottom, 16),
+            paddingBottom: bottomInsetPadding(insets.bottom, 16),
+            flexShrink: 0,
           }}
         >
           {/* Visível só o verbo (Editar/Excluir) para caber lado a
@@ -134,17 +156,17 @@ function DetailShell({
             primary={{
               label: editLabel.split(" ")[0],
               accessibilityLabel: editLabel,
-              onPress: onEdit,
+              onPress: handleEdit,
             }}
             secondary={{
               label: deleteLabel.split(" ")[0],
               accessibilityLabel: deleteLabel,
               destructive: true,
-              onPress: onDelete,
+              onPress: handleDelete,
             }}
           />
         </View>
-      </KeyboardAvoidingView>
+      </ModalKeyboardContainer>
       {/* Toast dentro do modal: o da raiz fica atrás da janela nativa
           do Modal e o aviso (ex.: erro ao registrar pagamento) some. */}
       <ToastViewport isDark={isDark} />
@@ -199,7 +221,7 @@ function PhotoViewer({ photos, initialIndex, productName, onClose }: Readonly<Ph
   };
   return (
     <Modal visible animationType="fade" onRequestClose={onClose}>
-      <View className="flex-1" style={{ backgroundColor: "#000000" }}>
+      <View style={{ flex: 1, backgroundColor: "#000000" }}>
         <View className="flex-row items-center justify-between px-5 pb-2 pt-14">
           <Text className="text-base font-semibold" style={{ color: "#FFFFFF" }}>
             {index + 1} de {photos.length}
@@ -473,7 +495,7 @@ function SalePaymentForm({ balance, isDark, onCancel, onSubmit }: Readonly<SaleP
           setAmount(formatMoneyInput(value));
           setError(undefined);
         }}
-        keyboardType="numeric"
+        keyboardType="decimal-pad"
         placeholder="Ex.: 50,00"
         required
         error={error}
@@ -623,6 +645,20 @@ export function SaleDetailModal({
   const [editFeedback, setEditFeedback] = useState<string | null>(null);
   const [receiptBusy, setReceiptBusy] = useState(false);
   const [receiptFeedback, setReceiptFeedback] = useState<string | null>(null);
+  // Cada abertura recomeça limpa: formulário de pagamento fechado,
+  // sem avisos da abertura anterior e sem sinal de rolar para o fim
+  // (o componente continua montado com sale=undefined entre aberturas,
+  // então sem este reset o estado vazava para a próxima abertura).
+  const openKey = sale?.id ?? "fechado";
+  const [previousOpenKey, setPreviousOpenKey] = useState("fechado");
+  if (openKey !== previousOpenKey) {
+    setPreviousOpenKey(openKey);
+    setPaymentOpen(false);
+    setScrollToEndSignal(0);
+    setEditFeedback(null);
+    setReceiptBusy(false);
+    setReceiptFeedback(null);
+  }
   if (!sale) return null;
   const productName = product?.name ?? "Produto removido";
   const itemName = (productId: string) =>
@@ -634,6 +670,7 @@ export function SaleDetailModal({
   const submitPayment = async (amount: number, method: string) => {
     try {
       const remaining = await onRegisterPayment(sale.id, amount, method);
+      dismissKeyboard();
       setPaymentOpen(false);
       if (remaining > 0) {
         notifySuccess(`Pagamento registrado. Ainda faltam ${money(remaining)}.`);
@@ -760,7 +797,10 @@ export function SaleDetailModal({
             setPaymentOpen(true);
             setScrollToEndSignal((signal) => signal + 1);
           }}
-          onCancelPayment={() => setPaymentOpen(false)}
+          onCancelPayment={() => {
+            dismissKeyboard();
+            setPaymentOpen(false);
+          }}
           onSubmitPayment={submitPayment}
         />
       ) : (

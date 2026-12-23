@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { FlatList, ScrollView, Text, View } from "react-native";
-import { Link2 } from "lucide-react-native";
+import { Link2, SlidersHorizontal } from "lucide-react-native";
 
 import {
   ActionButtonPair,
@@ -27,6 +27,7 @@ import { ListPaginationFooter } from "../components/ListPaginationFooter";
 import { useIncrementalList } from "../components/useIncrementalList";
 import { filterEntries, summarizeEntries, type EntryType } from "../lib/financeFilter";
 import { confirmAction } from "../lib/confirm";
+import { dismissKeyboard } from "../lib/keyboard";
 
 import { FinanceEntry, useApp } from "../store/AppStore";
 import { errorMessage, notifyError, notifySuccess } from "../lib/toast";
@@ -203,6 +204,9 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
   else if (type === "expense") formTitle = "Nova despesa";
 
   const reset = () => {
+    // Cancelar/salvar fecha o teclado junto: sem foco restaurado
+    // na busca e sem o pisca da barra inferior ao fechar.
+    dismissKeyboard();
     setDescription("");
     setAmount("");
     setType("expense");
@@ -363,10 +367,13 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
   return (
     <Screen>
       {/* Cabeçalho fixo: título, resumo do mês e filtros não rolam;
-          só a lista de movimentações rola. */}
-      <Title subtitle="Entradas, saídas e saldo do mês" compact>
-        Financeiro
-      </Title>
+          só a lista de movimentações rola. No formulário o título da
+          tela sai e a altura vai para os campos com o teclado aberto. */}
+      {!open && (
+        <Title subtitle="Entradas, saídas e saldo do mês" compact>
+          Financeiro
+        </Title>
+      )}
 
       {open ? (
         /* Formulário em modo foco: rola no espaço da lista e a barra
@@ -433,10 +440,12 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
           {entries.length > 0 && (
             <CollapsibleSection
               compact
+              highlighted
+              icon={<SlidersHorizontal color="#FFFFFF" size={18} />}
               title="Filtros"
               summary={filterSummaryText(hasFilter, periodLabel, typeFilter)}
             >
-              <Card className="mb-3">
+              <View className="pb-3 pt-1">
                 <View className="flex-row gap-3">
                   <DateField
                     label="Data inicial"
@@ -475,7 +484,7 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
                     ? "Nenhum tipo marcado: entradas e saídas, respeitando o período."
                     : "A lista mostra só o que coincide com período e tipo marcados."}
                 </Text>
-              </Card>
+              </View>
             </CollapsibleSection>
           )}
 

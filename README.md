@@ -210,7 +210,11 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
   porque o modal é uma janela nativa que cobre o toast da raiz. A
   duração do toast cresce com o tamanho da mensagem (teto de 10 s) e
   aviso emitido ao fechar um modal é disparado depois do fechamento,
-  para nascer já na tela de trás e ficar legível pelo tempo todo.
+  para nascer já na tela de trás e ficar legível pelo tempo todo. A
+  pilha é central (`src/lib/toast.ts`) e só o viewport da janela do
+  topo exibe: cada aviso aparece uma única vez, e fechar/expirar
+  remove para todas as janelas — cópia por viewport fazia o aviso
+  fechado reaparecer na janela de trás.
   Valores no
   formato brasileiro
   (ex.: `1.234,56`).
@@ -589,9 +593,64 @@ evita esse problema.
   "Confirm email": o cadastro passa a criar conta e loja de uma vez.
   Usuário já criado e não confirmado pode ser confirmado manualmente em
   Authentication → Users, ou excluído para cadastrar de novo.
-- **Teclado sobrepondo campos**: os formulários rolam, arrastar a tela fecha
-  o teclado e o botão voltar do Android também; se persistir em um aparelho
-  específico, registre modelo e tamanho de fonte do sistema para reproduzir.
+- **Máscaras e teclados por tipo de dado**: dinheiro (`decimal-pad`,
+  dígitos viram centavos), telefone/WhatsApp (`phone-pad`, máscara
+  brasileira; no catálogo, entrada internacional com `+` fica como
+  digitada e o salvo é só dígitos com DDI), quantidade (`number-pad`, só
+  dígitos), apelido do catálogo (minúsculas sem acento, espaço vira
+  hífen) e e-mail (sem espaços, minúsculas). Correção automática só em
+  texto livre. Datas não são digitadas: usam o calendário do app.
+- **Teclado sobrepondo campos**: no Android, nenhuma compensação
+  manual — `softwareKeyboardLayoutMode: "resize"` já redimensiona a
+  janela (tab bar acima do teclado). Padding manual por cima, seja
+  `KeyboardAvoidingView` com `behavior="padding"` ou compensação
+  medida, conta o teclado duas vezes: esmaga o conteúdo flexível e
+  abre um vão vazio enorme entre a barra de ação e a tab bar em todas
+  as telas (regressão de 2026-12-23, prints do Rafael). No iOS, onde a
+  janela não redimensiona, o `AppKeyboardAvoidingView` usa KAV
+  `behavior="padding"`. Também não use `tabBarHideOnKeyboard`:
+  esconder/mostrar a tab bar a cada teclado fazia a tela piscar. No
+  formulário das telas de lista, o título da tela sai para a altura ir
+  aos campos. E a cadeia de altura (raiz → contêiner → FlatList →
+  barra inferior) usa `flex: 1` em `style` explícito, nunca só
+  `className`: `SafeAreaView` de biblioteca externa não recebe
+  `className` do NativeWind sem `cssInterop`, o flex da raiz era
+  ignorado e a lista colapsava a zero no resize do teclado mesmo sem
+  compensação nenhuma — barra de ação logo abaixo do cabeçalho e vão
+  vazio enorme abaixo dela (print de 2026-12-23). O `Screen` usa só
+  edge `top`; o inferior é da tab bar/barra de ação. Dentro dos
+  modais (venda, seletor de cliente), nem flex explícito em toda a
+  cadeia resolveu: a janela virtualizada da `FlatList` colapsava no
+  resize do teclado (lista invisível, rodapé logo abaixo do cabeçalho
+  e vão vazio até o teclado — prints de 2026-12-23, registrar/editar
+  venda). Por isso a lista de produtos da venda e a de clientes do
+  seletor são `ScrollView` comum com `flex: 1` em `style`, renderizando
+  só a página visível (20 em 20, mais ao rolar perto do fim ou pelo
+  botão "Carregar mais"). Não volte `FlatList` para dentro desses
+  modais; nas telas de lista (fora de modal) ela continua. E nem a
+  `ScrollView` bastou no Expo Go: a janela do `Modal` não redimensiona
+  com o teclado como a janela principal, então todo modal com campo
+  de texto (venda, seletor de cliente, detalhes, compartilhar, folha
+  de tamanhos) usa `ModalKeyboardContainer`
+  (`src/components/AppKeyboardAvoidingView.tsx`): altura explícita =
+  janela menos altura do teclado (eventos do `Keyboard`, função pura
+  `modalContainerHeight` em `src/lib/keyboard.ts`), animada junto com
+  ele, área rolável `flex: 1` dentro e rodapé no fluxo logo acima do
+  teclado. Sem teclado, altura cheia. Não volte a depender de
+  flex/resize dentro de modal. **Causa final medida no aparelho
+  (2026-12-23)**: o rodapé usava `paddingBottom: Math.max(insets.bottom,
+16)` e, com o teclado aberto no Android edge-to-edge, `insets.bottom`
+  vira a altura do teclado (312) — o rodapé cresceu de 130 para 442 e
+  esmagou a área rolável a zero. Respiro inferior de rodapé/tab bar
+  sempre via `bottomInsetPadding` (`src/lib/keyboard.ts`), que limita
+  o inset a 34; nunca `Math.max(insets.bottom, N)` direto.
+- **Teclado reabrindo ao fechar modal**: todo fechamento de
+  modal/diálogo/formulário chama `dismissKeyboard()` antes de fechar
+  (`src/lib/keyboard.ts`). Sem isso, no Android o foco volta para a
+  busca da lista atrás do modal e o teclado reabre sozinho ao cancelar
+  venda/exclusão. Detalhe de venda também reseta o estado a cada
+  abertura (registrar pagamento sempre fechado, rolagem no topo): o
+  componente continua montado entre aberturas e o estado vazava.
 - **Rolagem travando no meio do gesto**: não envolva telas roláveis em
   `TouchableWithoutFeedback`/`Pressable` de tela inteira nem aninhe
   `FlatList` dentro de outra lista — os dois disputam o gesto com a rolagem.

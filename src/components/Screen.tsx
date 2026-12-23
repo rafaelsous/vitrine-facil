@@ -1,10 +1,11 @@
 import { useEffect, useRef } from "react";
-import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, View } from "react-native";
+import { RefreshControl, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getThemeColors } from "../theme";
 import { useApp } from "../store/AppStore";
 import { notifyError } from "../lib/toast";
+import { AppKeyboardAvoidingView } from "./AppKeyboardAvoidingView";
 
 type ScrollHandle = {
   scrollTo: (options: { x?: number; y?: number; animated?: boolean }) => void;
@@ -18,9 +19,10 @@ type ScrollHandle = {
  *   um toque que disputa o gesto com a ScrollView faz a rolagem parar
  *   no meio. O teclado fecha ao arrastar (keyboardDismissMode) ou pelo
  *   botão voltar do Android.
- * - No Android quem ajusta a tela ao teclado é o próprio sistema
- *   (adjustResize); KeyboardAvoidingView com behavior="height" brigava
- *   com esse ajuste e mudava a altura da lista durante o gesto.
+ * - Teclado: no Android nenhuma compensação manual (a janela já
+ *   redimensiona com resize); no iOS, KAV padding. Ver
+ *   AppKeyboardAvoidingView — padding manual no Android conta o
+ *   teclado duas vezes e abre um vão vazio na tela.
  */
 export function Screen({
   children,
@@ -56,8 +58,8 @@ export function Screen({
   const content = scroll ? (
     <ScrollView
       ref={internalScrollRef as never}
-      className="flex-1 px-5"
-      style={{ backgroundColor: colors.background }}
+      className="px-5"
+      style={{ flex: 1, backgroundColor: colors.background }}
       // Folga inferior generosa: o último formulário/botão nunca fica
       // escondido atrás da tab bar nem colado no fim da rolagem.
       contentContainerStyle={{ paddingTop: 4, paddingBottom: 72 }}
@@ -91,23 +93,21 @@ export function Screen({
       {children}
     </ScrollView>
   ) : (
-    <View className="flex-1 px-5" style={{ backgroundColor: colors.background }}>
+    <View className="px-5" style={{ flex: 1, backgroundColor: colors.background }}>
       {children}
     </View>
   );
   return (
-    <SafeAreaView
-      className="flex-1"
-      style={{ backgroundColor: colors.background }}
-      edges={["top", "bottom"]}
-    >
-      <KeyboardAvoidingView
-        className="flex-1"
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        keyboardVerticalOffset={Platform.OS === "ios" ? 12 : 0}
-      >
-        {content}
-      </KeyboardAvoidingView>
+    // flex em style explícito: SafeAreaView é de biblioteca externa e
+    // não recebe className do NativeWind sem cssInterop — com
+    // className="flex-1" o flex era ignorado, a raiz tinha altura de
+    // conteúdo e a FlatList das telas de lista colapsava a zero ao
+    // redimensionar com o teclado (barra de ação logo abaixo do
+    // cabeçalho, vão vazio enorme abaixo dela). Só edge "top": o
+    // inferior é da tab bar/barra de ação, e inset inferior com
+    // teclado aberto disputa altura com o conteúdo.
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={["top"]}>
+      <AppKeyboardAvoidingView className="flex-1">{content}</AppKeyboardAvoidingView>
     </SafeAreaView>
   );
 }

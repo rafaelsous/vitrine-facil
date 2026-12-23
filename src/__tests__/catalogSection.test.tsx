@@ -74,7 +74,7 @@ describe("seção Catálogo por link", () => {
   it("apelido inválido bloqueia ligar com explicação visível", async () => {
     const onSave = jest.fn(async () => undefined);
     await render(<CatalogSection store={baseStore} canEdit onSave={onSave} />);
-    await fireEvent.changeText(screen.getByLabelText("Apelido da loja"), "Ana Modas");
+    await fireEvent.changeText(screen.getByLabelText("Apelido da loja"), "ab");
     await fireEvent(
       screen.getByLabelText("Ligar ou desligar o catálogo por link"),
       "valueChange",

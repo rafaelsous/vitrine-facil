@@ -1,15 +1,5 @@
-import { useMemo, useState } from "react";
-import {
-  FlatList,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { useMemo, useRef, useState } from "react";
+import { FlatList, Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { ChevronRight, Minus, Plus, TriangleAlert } from "lucide-react-native";
 
 import {
@@ -28,6 +18,7 @@ import {
   useCloseOnBlur,
   useListRefreshControl,
   type BlurNavigation,
+  formatIntegerInput,
   formatMoneyInput,
   money,
   moneyInputValue,
@@ -36,9 +27,11 @@ import {
 import { ListSkeleton } from "../components/Skeleton";
 import { errorMessage, notifyError, notifySuccess, notifyWarning } from "../lib/toast";
 import { confirmAction } from "../lib/confirm";
+import { dismissKeyboard } from "../lib/keyboard";
 import { pickProductPhotosFromGallery, takeProductPhoto } from "../lib/productPhotos";
 import { ProductPhotosField, type PhotoDraft } from "../components/ProductPhotosField";
 import { ProductThumbnail } from "../components/ProductThumbnail";
+import { ModalKeyboardContainer } from "../components/AppKeyboardAvoidingView";
 import { ProductDetailModal } from "../components/DetailModals";
 import { ListPaginationFooter } from "../components/ListPaginationFooter";
 import { useIncrementalList } from "../components/useIncrementalList";
@@ -80,6 +73,9 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
   // Quantidade por variação (tamanho): { M: 3, G: 2 }. Vazio = sem variações.
   const [variantQuantities, setVariantQuantities] = useState<Record<string, number>>({});
   const [variantsOpen, setVariantsOpen] = useState(false);
+  // Foto das quantidades ao abrir a folha de tamanhos: Cancelar volta
+  // para ela, sem aplicar o que foi mexido dentro do modal.
+  const variantsSnapshot = useRef<Record<string, number>>({});
   const [customVariant, setCustomVariant] = useState("");
   const [color, setColor] = useState("");
   const [query, setQuery] = useState("");
@@ -111,6 +107,9 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
   const refreshControl = useListRefreshControl("Não foi possível atualizar os produtos.");
 
   const reset = () => {
+    // Cancelar/salvar fecha o teclado junto: sem foco restaurado
+    // na busca e sem o pisca da barra inferior ao fechar.
+    dismissKeyboard();
     setName("");
     setCategory("Roupas");
     setCustomCategory("");
@@ -309,6 +308,20 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
       [label]: Math.max(0, Math.min(9999, quantity)),
     }));
 
+  const openVariants = () => {
+    variantsSnapshot.current = { ...variantQuantities };
+    setVariantsOpen(true);
+  };
+  // Sair sem aplicar (tocar fora ou voltar do Android): volta às
+  // quantidades de quando a folha abriu. Sem botão Cancelar, por
+  // decisão do Rafael; o par continua Confirmar/Limpar.
+  const cancelVariants = () => {
+    dismissKeyboard();
+    setVariantQuantities(variantsSnapshot.current);
+    setCustomVariant("");
+    setVariantsOpen(false);
+  };
+
   const renderProduct = (product: Product) => {
     const isOut = product.stock === 0;
     const isLow = !isOut && product.stock <= product.lowStockAt;
@@ -323,7 +336,10 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Ver detalhes de ${product.name}`}
-        onPress={() => setDetailProductId(product.id)}
+        onPress={() => {
+          dismissKeyboard();
+          setDetailProductId(product.id);
+        }}
         android_ripple={{ color: colors.selectedSurface }}
       >
         <Card className="mb-4">
@@ -400,14 +416,21 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
 
   return (
     <Screen>
-      {/* Cabeçalho fixo: título, busca e filtros não rolam; só a lista rola. */}
-      <Title
-        subtitle={
-          products.length === 1 ? "1 produto cadastrado" : `${products.length} produtos cadastrados`
-        }
-      >
-        Produtos
-      </Title>
+      {/* Cabeçalho fixo: título, busca e filtros não rolam; só a lista
+          rola. No formulário o título da tela sai: o card já diz
+          "Novo/Editar produto" e a altura vai para os campos com o
+          teclado aberto. */}
+      {!open && (
+        <Title
+          subtitle={
+            products.length === 1
+              ? "1 produto cadastrado"
+              : `${products.length} produtos cadastrados`
+          }
+        >
+          Produtos
+        </Title>
+      )}
 
       {open ? (
         /* Formulário em modo foco: rola no espaço da lista e a barra
@@ -470,7 +493,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
               label="Preço de venda (R$)"
               value={price}
               onChangeText={(value) => setPrice(formatMoneyInput(value))}
-              keyboardType="numeric"
+              keyboardType="decimal-pad"
               placeholder="Ex.: 49,90"
               required
               error={errors.price}
@@ -479,7 +502,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
               label="Custo (R$)"
               value={cost}
               onChangeText={(value) => setCost(formatMoneyInput(value))}
-              keyboardType="numeric"
+              keyboardType="decimal-pad"
               placeholder="Ex.: 25,00"
               helperText="Opcional"
               error={errors.cost}
@@ -499,7 +522,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
             <View className="mb-4">
               <Button
                 label={variantSummaryText ? "Editar tamanhos" : "Escolher tamanhos"}
-                onPress={() => setVariantsOpen(true)}
+                onPress={openVariants}
                 secondary
               />
             </View>
@@ -507,8 +530,8 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
               <Field
                 label="Quantidade em estoque"
                 value={stock}
-                onChangeText={(value) => setStock(value.replace(/\D/g, ""))}
-                keyboardType="numeric"
+                onChangeText={(value) => setStock(formatIntegerInput(value))}
+                keyboardType="number-pad"
                 placeholder="Ex.: 10"
                 required
                 error={errors.stock}
@@ -517,8 +540,8 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
             <Field
               label="Alertar estoque baixo quando restarem (un.)"
               value={lowStockAt}
-              onChangeText={(value) => setLowStockAt(value.replace(/\D/g, ""))}
-              keyboardType="numeric"
+              onChangeText={(value) => setLowStockAt(formatIntegerInput(value))}
+              keyboardType="number-pad"
               placeholder="Ex.: 3"
               helperText="O produto entra no filtro Estoque baixo ao atingir essa quantidade. Use 0 para não alertar."
               error={errors.lowStockAt}
@@ -634,16 +657,23 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
         visible={variantsOpen}
         transparent
         animationType="slide"
-        onRequestClose={() => setVariantsOpen(false)}
+        onRequestClose={cancelVariants}
       >
-        <KeyboardAvoidingView
-          className="flex-1 justify-end"
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={{ backgroundColor: "rgba(0,0,0,0.45)" }}
+        <ModalKeyboardContainer
+          style={{ justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.45)" }}
         >
+          {/* Tocar fora fecha sem aplicar nada (equivalente ao
+              cancelar; decisão do Rafael: sem botão Cancelar, o par
+              continua Confirmar/Limpar). */}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Fechar tamanhos sem aplicar"
+            onPress={cancelVariants}
+            style={{ flex: 1 }}
+          />
           <View
-            className="max-h-[85%] rounded-t-3xl px-5 pb-6 pt-5"
-            style={{ backgroundColor: colors.background }}
+            className="rounded-t-3xl px-5 pb-6 pt-5"
+            style={{ maxHeight: "85%", backgroundColor: colors.background }}
           >
             <Text
               accessibilityRole="header"
@@ -691,7 +721,9 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
                         onChangeText={(value) =>
                           setVariantQuantity(label, Number(value.replace(/\D/g, "")) || 0)
                         }
-                        keyboardType="numeric"
+                        keyboardType="number-pad"
+                        returnKeyType="done"
+                        autoCorrect={false}
                         className="min-h-[48px] w-16 rounded-xl border text-center text-lg font-bold"
                         style={{
                           color: colors.text,
@@ -719,6 +751,8 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
                     value={customVariant}
                     onChangeText={setCustomVariant}
                     placeholder="Ex.: 50, XG1"
+                    autoCapitalize="characters"
+                    autoCorrect={false}
                   />
                 </View>
                 <View className="mb-4">
@@ -740,13 +774,20 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
                 primary={{
                   label: "Confirmar",
                   accessibilityLabel: "Confirmar tamanhos",
-                  onPress: () => setVariantsOpen(false),
+                  onPress: () => {
+                    dismissKeyboard();
+                    setVariantsOpen(false);
+                  },
                 }}
-                secondary={{ label: "Limpar", onPress: () => setVariantQuantities({}) }}
+                secondary={{
+                  label: "Limpar",
+                  accessibilityLabel: "Limpar quantidades dos tamanhos",
+                  onPress: () => setVariantQuantities({}),
+                }}
               />
             </View>
           </View>
-        </KeyboardAvoidingView>
+        </ModalKeyboardContainer>
       </Modal>
     </Screen>
   );

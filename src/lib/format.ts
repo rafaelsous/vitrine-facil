@@ -60,3 +60,21 @@ export function slugify(value: string): string {
   while (end > start && dashed[end - 1] === "-") end -= 1;
   return dashed.slice(start, end);
 }
+
+/**
+ * Máscara de quantidade inteira enquanto digita: só dígitos, sem zeros
+ * à esquerda ("007" -> "7"; "0" continua "0"). O valor salvo segue
+ * sendo o número parseado desse texto.
+ */
+export function formatIntegerInput(value: string): string {
+  const digits = value.replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+  return digits.slice(0, 9);
+}
+
+/**
+ * Máscara de e-mail enquanto digita: sem espaços e em minúsculas, que
+ * é como o login é salvo/comparado.
+ */
+export function formatEmailInput(value: string): string {
+  return value.replace(/\s/g, "").toLowerCase();
+}

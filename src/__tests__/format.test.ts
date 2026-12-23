@@ -1,4 +1,6 @@
 import {
+  formatEmailInput,
+  formatIntegerInput,
   formatMoneyInput,
   money,
   moneyInputValue,
@@ -66,5 +68,20 @@ describe("normalizeSearch", () => {
   it("remove acentos e normaliza caixa", () => {
     expect(normalizeSearch("Calça Jeans")).toBe("calca jeans");
     expect(normalizeSearch("  BOLSAS ")).toBe("bolsas");
+  });
+});
+
+describe("formatIntegerInput (quantidade ao digitar)", () => {
+  it("mantém só dígitos, sem zeros à esquerda", () => {
+    expect(formatIntegerInput("007")).toBe("7");
+    expect(formatIntegerInput("0")).toBe("0");
+    expect(formatIntegerInput("1a2")).toBe("12");
+    expect(formatIntegerInput("")).toBe("");
+  });
+});
+
+describe("formatEmailInput (e-mail ao digitar)", () => {
+  it("remove espaços e baixa a caixa", () => {
+    expect(formatEmailInput(" Maria @Exemplo.com ")).toBe("maria@exemplo.com");
   });
 });

@@ -1,14 +1,13 @@
 import { useMemo, useState } from "react";
 import {
-  FlatList,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   Text,
   TextInput,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Check, Search, UserPlus, X } from "lucide-react-native";
@@ -23,6 +22,8 @@ import { ListPaginationFooter } from "./ListPaginationFooter";
 import { ListCountLabel } from "./ListScreen";
 import { ToastViewport } from "./Toast";
 import { useIncrementalList } from "./useIncrementalList";
+import { ModalKeyboardContainer } from "./AppKeyboardAvoidingView";
+import { dismissKeyboard, bottomInsetPadding } from "../lib/keyboard";
 
 type Props = {
   visible: boolean;
@@ -80,7 +81,23 @@ export function CustomerPickerModal({
   );
 
   const pick = (customer: Customer) => {
+    // Dismiss antes de fechar: o foco não volta para a busca da
+    // venda atrás do modal, reabrindo o teclado.
+    dismissKeyboard();
     onPick(customer);
+  };
+  const close = () => {
+    dismissKeyboard();
+    onClose();
+  };
+
+  // Paginação da ScrollView: perto do fim, carrega a próxima página
+  // (o botão "Carregar mais" continua valendo).
+  const handleCustomersScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 480) {
+      loadMore();
+    }
   };
 
   const saveQuickCustomer = async () => {
@@ -102,13 +119,9 @@ export function CustomerPickerModal({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        className="flex-1"
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        style={{ backgroundColor: colors.background }}
-      >
-        <View className="flex-1 px-5" style={{ paddingTop: Math.max(insets.top, 16) + 8 }}>
+    <Modal visible={visible} animationType="slide" onRequestClose={close}>
+      <ModalKeyboardContainer style={{ backgroundColor: colors.background }}>
+        <View className="px-5" style={{ flex: 1, paddingTop: Math.max(insets.top, 16) + 8 }}>
           <View className="mb-4 flex-row items-center justify-between">
             <Text
               accessibilityRole="header"
@@ -120,7 +133,7 @@ export function CustomerPickerModal({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Fechar seleção de cliente"
-              onPress={onClose}
+              onPress={close}
               className="min-h-[48px] min-w-[48px] items-center justify-center rounded-full border"
               style={{ borderColor: colors.inputBorder, backgroundColor: colors.surface }}
             >
@@ -131,7 +144,7 @@ export function CustomerPickerModal({
           {formOpen ? (
             <>
               <ScrollView
-                className="flex-1"
+                style={{ flex: 1 }}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
                 contentContainerStyle={{ paddingBottom: 24 }}
@@ -152,7 +165,7 @@ export function CustomerPickerModal({
                   label="Telefone / WhatsApp"
                   value={quickPhone}
                   onChangeText={(value) => setQuickPhone(formatPhoneInput(value))}
-                  keyboardType="numeric"
+                  keyboardType="phone-pad"
                   placeholder="Ex.: (11) 98765-4321"
                   helperText="Opcional"
                 />
@@ -162,7 +175,8 @@ export function CustomerPickerModal({
                 style={{
                   borderColor: colors.border,
                   backgroundColor: colors.surface,
-                  paddingBottom: Math.max(insets.bottom, 12),
+                  paddingBottom: bottomInsetPadding(insets.bottom, 12),
+                  flexShrink: 0,
                 }}
               >
                 <ActionButtonPair
@@ -174,7 +188,10 @@ export function CustomerPickerModal({
                   secondary={{
                     label: "Voltar",
                     accessibilityLabel: "Voltar para a lista",
-                    onPress: () => setFormOpen(false),
+                    onPress: () => {
+                      dismissKeyboard();
+                      setFormOpen(false);
+                    },
                   }}
                 />
               </View>
@@ -193,6 +210,7 @@ export function CustomerPickerModal({
                   placeholderTextColor={colors.placeholder}
                   accessibilityLabel="Buscar clientes"
                   returnKeyType="search"
+                  autoCorrect={false}
                   className="min-h-[56px] flex-1 px-3 py-3 text-base"
                   style={{ color: colors.text }}
                 />
@@ -202,72 +220,76 @@ export function CustomerPickerModal({
                 totalCount={totalCount}
                 itemLabel="clientes"
               />
-              <FlatList
-                className="flex-1"
-                data={visibleItems}
-                keyExtractor={(customer) => customer.id}
+              {/* ScrollView comum, NÃO FlatList: mesmo colapso da
+                  janela virtualizada no resize do teclado dentro de
+                  modal que quebrou o formulário de venda (prints de
+                  2026-12-23). Paginação 20 em 20 mantida. */}
+              <ScrollView
+                style={{ flex: 1 }}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
                 nestedScrollEnabled
-                onEndReached={loadMore}
-                onEndReachedThreshold={0.4}
+                scrollEventThrottle={200}
+                onScroll={handleCustomersScroll}
                 contentContainerStyle={{ paddingBottom: 16 }}
-                ListEmptyComponent={
+              >
+                {visibleItems.length === 0 ? (
                   <Text className="py-6 text-center text-base" style={{ color: colors.muted }}>
                     {customers.length === 0
-                      ? "Nenhum cliente cadastrado ainda. Toque em “Cadastrar novo cliente” abaixo."
+                      ? "Nenhum cliente cadastrado ainda. Toque em \u201cCadastrar novo cliente\u201d abaixo."
                       : "Nenhum cliente encontrado com essa busca. Confira o nome ou cadastre um novo abaixo."}
                   </Text>
-                }
-                ListFooterComponent={
-                  <ListPaginationFooter
-                    visibleCount={visibleCount}
-                    totalCount={totalCount}
-                    hasMore={hasMore}
-                    isDark={isDark}
-                    onLoadMore={loadMore}
-                    itemLabel="clientes"
-                  />
-                }
-                renderItem={({ item: customer }) => (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Selecionar cliente ${customer.name}`}
-                    accessibilityState={{ selected: customer.id === selectedCustomerId }}
-                    onPress={() => pick(customer)}
-                    android_ripple={{ color: colors.selectedSurface }}
-                    className="mb-2 min-h-[56px] flex-row items-center justify-between rounded-3xl border-2 px-4 py-3"
-                    style={{
-                      backgroundColor:
-                        customer.id === selectedCustomerId
-                          ? colors.selectedSurface
-                          : colors.surface,
-                      borderColor:
-                        customer.id === selectedCustomerId ? colors.primaryText : colors.border,
-                    }}
-                  >
-                    <View className="flex-1">
-                      <Text className="text-base font-semibold" style={{ color: colors.text }}>
-                        {customer.name}
-                      </Text>
-                      {customer.phone ? (
-                        <Text className="mt-0.5 text-sm" style={{ color: colors.muted }}>
-                          {formatPhoneInput(customer.phone)}
+                ) : (
+                  visibleItems.map((customer) => (
+                    <Pressable
+                      key={customer.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Selecionar cliente ${customer.name}`}
+                      accessibilityState={{ selected: customer.id === selectedCustomerId }}
+                      onPress={() => pick(customer)}
+                      android_ripple={{ color: colors.selectedSurface }}
+                      className="mb-2 min-h-[56px] flex-row items-center justify-between rounded-3xl border-2 px-4 py-3"
+                      style={{
+                        backgroundColor:
+                          customer.id === selectedCustomerId
+                            ? colors.selectedSurface
+                            : colors.surface,
+                        borderColor:
+                          customer.id === selectedCustomerId ? colors.primaryText : colors.border,
+                      }}
+                    >
+                      <View className="flex-1">
+                        <Text className="text-base font-semibold" style={{ color: colors.text }}>
+                          {customer.name}
                         </Text>
+                        {customer.phone ? (
+                          <Text className="mt-0.5 text-sm" style={{ color: colors.muted }}>
+                            {formatPhoneInput(customer.phone)}
+                          </Text>
+                        ) : null}
+                      </View>
+                      {customer.id === selectedCustomerId ? (
+                        <Check color={colors.primaryText} size={20} />
                       ) : null}
-                    </View>
-                    {customer.id === selectedCustomerId ? (
-                      <Check color={colors.primaryText} size={20} />
-                    ) : null}
-                  </Pressable>
+                    </Pressable>
+                  ))
                 )}
-              />
+                <ListPaginationFooter
+                  visibleCount={visibleCount}
+                  totalCount={totalCount}
+                  hasMore={hasMore}
+                  isDark={isDark}
+                  onLoadMore={loadMore}
+                  itemLabel="clientes"
+                />
+              </ScrollView>
               <View
                 className="-mx-5 border-t px-5 pt-3"
                 style={{
                   borderColor: colors.border,
                   backgroundColor: colors.surface,
-                  paddingBottom: Math.max(insets.bottom, 12),
+                  paddingBottom: bottomInsetPadding(insets.bottom, 12),
+                  flexShrink: 0,
                 }}
               >
                 <Button
@@ -285,7 +307,7 @@ export function CustomerPickerModal({
             </>
           )}
         </View>
-      </KeyboardAvoidingView>
+      </ModalKeyboardContainer>
       {/* Toast dentro do modal: sem ele, o aviso do cadastro rápido
           (nome vazio ou erro ao salvar) fica atrás desta janela. */}
       <ToastViewport isDark={isDark} />
