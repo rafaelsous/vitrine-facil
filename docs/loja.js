@@ -78,6 +78,85 @@
     return "";
   }
 
+  // Ordem natural de tamanhos, do menor para o maior (pedido do Rafael,
+  // 2026-12-23): numéricas crescentes (35, 36, 37; 35,5 entre 35 e 36),
+  // letras na ordem conhecida (PP, P, M, G, GG, XG…), "Único" e
+  // desconhecidos depois, em ordem alfabética. Espelho de
+  // src/lib/sizeOrder.ts — se mudar lá, mude aqui.
+  const LETTER_ORDER = {
+    PPP: 0,
+    XXP: 1,
+    PP: 2,
+    XP: 3,
+    XXS: 4,
+    XS: 5,
+    P: 6,
+    PEQUENA: 6,
+    PEQUENO: 6,
+    S: 7,
+    M: 8,
+    MEDIA: 8,
+    MEDIO: 8,
+    G: 9,
+    GRANDE: 9,
+    L: 10,
+    GG: 11,
+    XG: 12,
+    XL: 12,
+    XGG: 13,
+    EG: 14,
+    XXL: 14,
+    EGG: 15,
+    XXXL: 15,
+    G1: 16,
+    G2: 17,
+    G3: 18,
+    G4: 19,
+    G5: 20,
+  };
+
+  function sizeKey(label) {
+    let text = String(label == null ? "" : label);
+    let numeric = /^(\d+)(?:[.,](\d+))?$/.exec(text.trim().replace("½", ",5"));
+    if (numeric) {
+      return { group: 0, value: Number(numeric[1] + "." + (numeric[2] || "0")), text: text };
+    }
+    let normalized = normalizeText(text)
+      .toUpperCase()
+      .replace(/[\s_-]+/g, "");
+    if (Object.prototype.hasOwnProperty.call(LETTER_ORDER, normalized)) {
+      return { group: 1, value: LETTER_ORDER[normalized], text: text };
+    }
+    if (["UNICO", "UNICA", "TU", "TAMANHOUNICO", "U"].indexOf(normalized) !== -1) {
+      return { group: 2, value: 0, text: text };
+    }
+    return { group: 3, value: 0, text: text };
+  }
+
+  function compareSizeLabels(a, b) {
+    let keyA = sizeKey(a);
+    let keyB = sizeKey(b);
+    if (keyA.group !== keyB.group) return keyA.group - keyB.group;
+    if (keyA.value !== keyB.value) return keyA.value - keyB.value;
+    return keyA.text.localeCompare(keyB.text, "pt-BR", { numeric: true, sensitivity: "base" });
+  }
+
+  function sortVariants(variants) {
+    return (variants || [])
+      .map(function (variant, index) {
+        return { variant: variant, index: index };
+      })
+      .sort(function (a, b) {
+        return (
+          compareSizeLabels(a.variant && a.variant.label, b.variant && b.variant.label) ||
+          a.index - b.index
+        );
+      })
+      .map(function (entry) {
+        return entry.variant;
+      });
+  }
+
   function whatsappMessage(product, variantLabel) {
     let price = formatPrice(product && product.price);
     let message = "Oi! Vi o *" + String((product && product.name) || "") + "*";
@@ -148,6 +227,8 @@
     publicPhotoUrl: publicPhotoUrl,
     isConfigured: isConfigured,
     isValidSlug: isValidSlug,
+    compareSizeLabels: compareSizeLabels,
+    sortVariants: sortVariants,
   };
 
   if (typeof module !== "undefined" && module.exports) {
@@ -260,7 +341,7 @@
     let price = formatPrice(product.price);
     if (price) corpo.appendChild(el("span", "cartao-preco", price));
 
-    let variants = Array.isArray(product.variants) ? product.variants : [];
+    let variants = sortVariants(Array.isArray(product.variants) ? product.variants : []);
     if (variants.length > 0) {
       let tamanhos = el("span", "cartao-tamanhos");
       variants.forEach(function (variant) {
@@ -383,7 +464,7 @@
     els.detalheEstoque.textContent = label;
     els.detalheEstoque.hidden = !label;
 
-    let variants = Array.isArray(product.variants) ? product.variants : [];
+    let variants = sortVariants(Array.isArray(product.variants) ? product.variants : []);
     els.detalheTamanhos.hidden = variants.length === 0;
     els.detalheTamanhosOpcoes.replaceChildren();
     variants.forEach(function (variant) {

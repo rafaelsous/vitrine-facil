@@ -139,7 +139,9 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
   `https://rafaelsous.github.io/vitrine-facil/loja.html?loja=<apelido>`
   (página estática em `docs/loja.html`, publicada pelo GitHub Pages),
   que a cliente abre sem instalar nada: logo, produtos com foto, preço
-  e tamanhos com estoque, busca sem acento, categorias e botão
+  e tamanhos com estoque (do menor para o maior: 35, 36, 37 ou PP, P,
+  M, G, GG, XG — mesma ordem no app inteiro), busca sem acento,
+  categorias e botão
   "Pedir pelo WhatsApp" por produto com mensagem pronta (inclui o
   tamanho tocado). Configura na aba Conta, seção recolhível "Catálogo
   por link", por loja: ligar/desligar (desligado por padrão — nada fica
@@ -162,8 +164,36 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
   `docs/catalogo-config.js` com a URL e a chave publicável do projeto
   (os mesmos valores `EXPO_PUBLIC_*` do app; são públicos, nunca a
   `service_role`).
+* **Código de barras**: código **opcional no produto e em cada tamanho**
+  (migration `0012`), lido com a câmera (`expo-camera`, funciona no Expo
+  Go) ou digitado no cadastro — na folha de tamanhos, os campos por
+  tamanho ficam atrás de "Códigos por tamanho", para não poluir quem não
+  usa. Na venda, o botão **"Ler código"** abre a câmera em leitura
+  contínua: cada código achado adiciona 1 unidade (variante primeiro;
+  código do produto com grade cai no primeiro tamanho com estoque),
+  vibra e continua lendo; sem estoque avisa sem adicionar; código
+  desconhecido oferece **cadastro rápido** (nome, categoria, preço e
+  estoque) já com o código preenchido, e o produto entra na venda ao
+  salvar. A busca de Produtos e da venda também encontra pelo código.
+  Peça sem código de fábrica ganha **código interno** (`VF` + sequência
+  da loja) no formulário do produto e, por tamanho, pelo botão
+  **"Gerar códigos internos"** em "Códigos por tamanho" na folha de
+  tamanhos — gera de uma vez para todos os tamanhos ainda sem código,
+  sem colidir com códigos salvos nem com os digitados no formulário
+  aberto; tocar fora da folha reverte quantidades e códigos. A
+  **etiqueta em PDF** (folha A4, grade de 3 colunas, nome,
+  preço, barras Code128 largas e o número escrito embaixo) pelo detalhe
+  do produto, com quantidade configurável — reaproveita o `expo-print`
+  do recibo. Código duplicado na loja é recusado nomeando o produto que
+  já usa; dígito verificador EAN errado só avisa, não bloqueia (código
+  interno não tem). QR lido é tratado como texto qualquer: nunca abre
+  URL, só procura produto com aquele código. O **catálogo público não
+  expõe** código de barras. Sem a migration `0012` o app funciona: o
+  campo avisa que falta aplicá-la e o restante segue normal. A permissão
+  de câmera já declarada passou a citar também a leitura de código; para
+  a Play, `expo-camera` entra no próximo build como dependência nativa.
 * **Exportar dados**: na aba Conta, na seção recolhível "Exportar dados da loja" (oculta por padrão; tocar no título exibe), linhas compactas (ícone, nome e contagem de registros) para exportar **produtos,
-  clientes, vendas (uma linha por item) e financeiro** da loja ativa
+  clientes, vendas (uma linha por item) e financeiro** — produtos vão uma linha por variação, com a coluna do código de barras da loja ativa
   em CSV (um arquivo por tipo, pela folha de compartilhamento do
   sistema — WhatsApp, e-mail, Drive etc.). O formato abre direto no
   Excel pt-BR: separador `;`, BOM UTF-8 para os acentos, valores como
@@ -268,7 +298,7 @@ src/
   store/AppStore.tsx     Estado global e operações com o Supabase
   theme.ts               Tokens de cor dos temas claro/escuro
 supabase/
-  migrations/            Schema, policies e funções do banco (0001 a 0011)
+  migrations/            Schema, policies e funções do banco (0001 a 0012)
   seed.sql               Dados de demonstração (somente desenvolvimento)
 ```
 
@@ -297,7 +327,13 @@ No SQL Editor do seu projeto Supabase, execute as migrations **nesta ordem**:
 | 9     | `0009_multi_item_sales.sql`          | Venda com vários produtos: RPCs `create_sale_items`/`update_sale_items`                                                                         |
 | 10    | `0010_sale_date_and_due_date.sql`    | Data da venda informável e vencimento do fiado sem data passada                                                                                 |
 | 11    | `0011_public_catalog.sql`            | Catálogo por link: apelido/configuração da loja, visibilidade do produto, função pública `get_public_catalog` e bucket público `catalog-photos` |
+| 12    | `0012_product_barcodes.sql`          | Código de barras opcional no produto e na variante, único por loja em cada nível                                                                |
 
+A migration `0012` (código de barras) também pode ser aplicada **antes**
+do app novo, sem janela apertada: as colunas nascem vazias e o app
+antigo as ignora. O app novo sem a `0012` funciona normalmente — salvar
+produto com código avisa que falta a migration e o código não grava,
+sem perder o restante do cadastro.
 A migration `0011` (catálogo por link) pode ser aplicada **antes** da
 versão nova do app, sem janela apertada: as colunas novas nascem com
 padrões seguros (catálogo desligado) e o app antigo as ignora. O app
@@ -580,7 +616,7 @@ evita esse problema.
   Expo Go e derruba o app na abertura; atualize para a versão com
   carregamento tardio (no Expo Go o compartilhamento cai para a folha do
   sistema, só com texto). Nos demais casos, confirme que as migrations
-  0001–0011 foram aplicadas, que o `.env` está preenchido e reinicie com
+  0001–0012 foram aplicadas, que o `.env` está preenchido e reinicie com
   `npx expo start -c`.
 - **“O aplicativo ainda não foi conectado ao servidor”**: faltam as
   variáveis `EXPO_PUBLIC_SUPABASE_URL`/`EXPO_PUBLIC_SUPABASE_KEY` no `.env`.
@@ -792,7 +828,7 @@ usuário e a loja recém-criados.
   Library) cobrem formatação/validação de valores, formulário de produto,
   estoque baixo/esgotado, filtro financeiro por período, e-mail, toast,
   compartilhamento no WhatsApp, clientes/fiado, busca de clientes,
-  carrinho de venda com vários itens, catálogo por link (apelido/telefone/mensagem de pedido/visibilidade), exportação CSV (escape de
+  carrinho de venda com vários itens, catálogo por link (apelido/telefone/mensagem de pedido/visibilidade), código de barras (normalização, busca variante-primeiro, conflito, código interno, Code128 e etiqueta), exportação CSV (escape de
   separador/aspas/quebra de linha, BOM, valores e datas), recibo em
   PDF (HTML e escape de textos do usuário, fiado parcial), calendário próprio e validações
   de data da venda/vencimento, id de requisição, seleção/câmera

@@ -23,6 +23,7 @@ import {
   type CatalogStockDisplay,
 } from "../lib/catalog";
 import { createRequestId } from "../lib/id";
+import { sortVariantsBySize } from "../lib/sizeOrder";
 import type { ThemePreference } from "../lib/themePreference";
 import { uploadStoreLogo } from "../lib/storeLogo";
 import type { ProductPhoto } from "../lib/photos";
@@ -93,7 +94,13 @@ export type CatalogSettings = {
 };
 
 export type { CatalogStockDisplay };
-export type ProductVariant = { id: string; label: string; stock: number };
+export type ProductVariant = {
+  id: string;
+  label: string;
+  stock: number;
+  /** Código de barras do tamanho (opcional, migration 0012). */
+  barcode?: string | null;
+};
 export type Product = {
   id: string;
   name: string;
@@ -106,6 +113,8 @@ export type Product = {
   color?: string | null;
   size?: string | null;
   variants: ProductVariant[];
+  /** Código de barras do produto (opcional, migration 0012). */
+  barcode?: string | null;
   photos: ProductPhoto[];
   /** Interruptor "Mostrar no catálogo" (padrão ligado). */
   visibleInCatalog: boolean;
@@ -669,6 +678,55 @@ async function saveProductCatalogVisibility(
 }
 
 /**
+ * Grava os códigos de barras (produto + variantes) depois do
+ * save_product, que não conhece as colunas da migration 0012.
+ * Sem código informado e sem migration, silêncio; com código e sem
+ * migration, aviso nomeando a 0012. Duplicidade que escapou da
+ * conferência na tela vira aviso (o produto já salvou).
+ */
+async function saveProductBarcodes(
+  storeId: string,
+  productId: string,
+  product: ProductInput,
+): Promise<string | undefined> {
+  const productBarcode = product.barcode?.trim() || null;
+  const variantBarcodes = product.variants.map((variant) => ({
+    label: variant.label,
+    barcode: variant.barcode?.trim() || null,
+  }));
+  const wantsBarcode =
+    productBarcode !== null || variantBarcodes.some((variant) => variant.barcode !== null);
+  try {
+    const { error } = await supabase
+      .from("products")
+      .update({ barcode: productBarcode })
+      .eq("id", productId)
+      .eq("store_id", storeId);
+    if (error) throw error;
+    for (const variant of variantBarcodes) {
+      const { error: variantError } = await supabase
+        .from("product_variants")
+        .update({ barcode: variant.barcode })
+        .eq("product_id", productId)
+        .eq("store_id", storeId)
+        .eq("label", variant.label);
+      if (variantError) throw variantError;
+    }
+    return undefined;
+  } catch (error) {
+    if (!wantsBarcode && isMissingCatalogSchema(error)) return undefined;
+    const code = (error as { code?: string })?.code ?? "";
+    if (code === "23505") {
+      return "O produto foi salvo, mas o código de barras não: ele já está em uso em outro produto ou tamanho desta loja. Edite o produto e use outro código.";
+    }
+    const hint = isMissingCatalogSchema(error)
+      ? " Parece que a migration 0012 (código de barras) ainda não foi aplicada no Supabase."
+      : "";
+    return `O produto foi salvo, mas o código de barras não foi gravado.${hint} Salve o produto de novo para tentar outra vez.`;
+  }
+}
+
+/**
  * Depois de salvar o produto: com catálogo ligado, sincroniza as
  * cópias públicas dele; oculto apaga as cópias mesmo com catálogo
  * desligado (sobra de um desligar que falhou não fica pública).
@@ -783,6 +841,14 @@ async function readStoreCache(storeId: string): Promise<StoreData | undefined> {
     parsed.products = parsed.products.map((product) => ({
       ...product,
       visibleInCatalog: product.visibleInCatalog !== false,
+      // Cache anterior ao código de barras: nasce sem código.
+      barcode: product.barcode ?? null,
+      variants: sortVariantsBySize(
+        (product.variants ?? []).map((variant) => ({
+          ...variant,
+          barcode: variant.barcode ?? null,
+        })),
+      ),
     }));
     return parsed;
   } catch {
@@ -878,6 +944,7 @@ type ProductRow = {
   color: string | null;
   size: string | null;
   visible_in_catalog?: boolean | null;
+  barcode?: string | null;
 };
 
 /**
@@ -890,19 +957,40 @@ type ProductRow = {
 async function loadProductRows(
   storeId: string,
 ): Promise<{ data: ProductRow[] | null; error: unknown }> {
-  const withCatalog = await supabase
-    .from("products")
-    .select("id, name, category, price, cost, stock, low_stock_at, color, size, visible_in_catalog")
+  // Cascata de tolerância: código de barras (0012) -> catálogo (0011)
+  // -> colunas originais. App novo em banco antigo não quebra; o
+  // recurso da migration pendente só não liga.
+  const attempts = [
+    "id, name, category, price, cost, stock, low_stock_at, color, size, visible_in_catalog, barcode",
+    "id, name, category, price, cost, stock, low_stock_at, color, size, visible_in_catalog",
+    "id, name, category, price, cost, stock, low_stock_at, color, size",
+  ];
+  let lastError: unknown = null;
+  for (const columns of attempts) {
+    const result = await supabase
+      .from("products")
+      .select(columns)
+      .eq("store_id", storeId)
+      .order("created_at");
+    if (!result.error) return { data: result.data as unknown as ProductRow[], error: null };
+    lastError = result.error;
+  }
+  return { data: null, error: lastError };
+}
+
+/** Variações com código (0012); sem a migration, cai para as colunas antigas. */
+async function loadVariantRows(storeId: string) {
+  const withBarcode = await supabase
+    .from("product_variants")
+    .select("id, product_id, label, stock, barcode")
     .eq("store_id", storeId)
     .order("created_at");
-  if (!withCatalog.error) return { data: withCatalog.data as ProductRow[], error: null };
-  const legacy = await supabase
-    .from("products")
-    .select("id, name, category, price, cost, stock, low_stock_at, color, size")
+  if (!withBarcode.error) return withBarcode;
+  return supabase
+    .from("product_variants")
+    .select("id, product_id, label, stock")
     .eq("store_id", storeId)
     .order("created_at");
-  if (legacy.error) return { data: null, error: legacy.error };
-  return { data: legacy.data as ProductRow[], error: null };
 }
 
 async function loadStoreData(storeId: string): Promise<StoreData> {
@@ -928,11 +1016,7 @@ async function loadStoreData(storeId: string): Promise<StoreData> {
       .select("id, type, description, amount, date, sale_id")
       .eq("store_id", storeId)
       .order("date", { ascending: false }),
-    supabase
-      .from("product_variants")
-      .select("id, product_id, label, stock")
-      .eq("store_id", storeId)
-      .order("created_at"),
+    loadVariantRows(storeId),
     supabase
       .from("product_photos")
       .select("id, product_id, storage_path, position")
@@ -982,7 +1066,12 @@ async function loadStoreData(storeId: string): Promise<StoreData> {
   const variantsByProduct = new Map<string, ProductVariant[]>();
   variantRows.forEach((variant) => {
     const list = variantsByProduct.get(variant.product_id) ?? [];
-    list.push({ id: variant.id, label: variant.label, stock: variant.stock });
+    list.push({
+      id: variant.id,
+      label: variant.label,
+      stock: variant.stock,
+      barcode: (variant as { barcode?: string | null }).barcode ?? null,
+    });
     variantsByProduct.set(variant.product_id, list);
   });
   const photosByProduct = new Map<string, ProductPhoto[]>();
@@ -1018,9 +1107,12 @@ async function loadStoreData(storeId: string): Promise<StoreData> {
     lowStockAt: row.low_stock_at,
     color: row.color,
     size: row.size,
-    variants: variantsByProduct.get(row.id) ?? [],
+    // Tamanhos do menor para o maior em todo o app (detalhe, venda,
+    // etiquetas): ordena uma vez, no carregamento.
+    variants: sortVariantsBySize(variantsByProduct.get(row.id) ?? []),
     photos: photosByProduct.get(row.id) ?? [],
     visibleInCatalog: row.visible_in_catalog !== false,
+    barcode: row.barcode ?? null,
   }));
   const customers = customerRows.map((row) => ({
     id: row.id,
@@ -1645,6 +1737,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             productId,
             product.visibleInCatalog,
           );
+          const barcodeWarning = await saveProductBarcodes(activeStoreId, productId, product);
           const photoWarning = await syncProductPhotos(
             activeStoreId,
             productId,
@@ -1660,7 +1753,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             visibilityWarning,
           );
           await refreshStore(activeStoreId);
-          return combineWarnings(visibilityWarning, photoWarning, catalogWarning);
+          return combineWarnings(visibilityWarning, barcodeWarning, photoWarning, catalogWarning);
         }),
       deleteProduct: (productId) =>
         withProcessing("Excluindo produto...", async () => {
@@ -1723,6 +1816,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             productId,
             product.visibleInCatalog,
           );
+          const barcodeWarning = await saveProductBarcodes(activeStoreId, productId, product);
           const photoWarning = await syncProductPhotos(
             activeStoreId,
             productId,
@@ -1738,7 +1832,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             visibilityWarning,
           );
           await refreshStore(activeStoreId);
-          return combineWarnings(visibilityWarning, photoWarning, catalogWarning);
+          return combineWarnings(visibilityWarning, barcodeWarning, photoWarning, catalogWarning);
         }),
       updateStoreName: (storeId, name) =>
         withProcessing("Atualizando loja...", async () => {

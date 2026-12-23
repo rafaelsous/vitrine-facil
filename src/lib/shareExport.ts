@@ -186,6 +186,20 @@ export async function shareCsvFile(fileName: string, content: string): Promise<v
 
 /** Gera o PDF do recibo a partir do HTML e compartilha. */
 export async function shareReceiptPdf(html: string, fileName: string): Promise<void> {
+  return sharePdf(html, fileName, "Compartilhar recibo", "o recibo");
+}
+
+/** Gera o PDF da etiqueta a partir do HTML e compartilha. */
+export async function shareLabelPdf(html: string, fileName: string): Promise<void> {
+  return sharePdf(html, fileName, "Imprimir etiqueta", "a etiqueta");
+}
+
+async function sharePdf(
+  html: string,
+  fileName: string,
+  dialogTitle: string,
+  noun: string,
+): Promise<void> {
   let uri: string;
   try {
     // base64: true é essencial no Expo Go: o expo-print grava o PDF
@@ -199,7 +213,7 @@ export async function shareReceiptPdf(html: string, fileName: string): Promise<v
     const result = await withTimeout(
       Print.printToFileAsync({ html, width: 595, height: 842, base64: true }),
       GENERATE_TIMEOUT_MS,
-      "A geração do recibo demorou demais. Tente novamente.",
+      `${noun === "o recibo" ? "A geração do recibo" : "A geração da etiqueta"} demorou demais. Tente novamente.`,
     );
     uri = result.uri;
     if (result.base64 && FileSystem.cacheDirectory) {
@@ -209,20 +223,22 @@ export async function shareReceiptPdf(html: string, fileName: string): Promise<v
           encoding: FileSystem.EncodingType.Base64,
         }),
         GENERATE_TIMEOUT_MS,
-        "A geração do recibo demorou demais. Tente novamente.",
+        `${noun === "o recibo" ? "A geração do recibo" : "A geração da etiqueta"} demorou demais. Tente novamente.`,
       );
       uri = named;
     }
   } catch (error) {
-    console.warn("Falha ao gerar o PDF do recibo:", error);
+    console.warn(`Falha ao gerar ${noun} em PDF:`, error);
     if (error instanceof StageTimeoutError) throw error;
-    throw new Error("Não foi possível gerar o recibo em PDF. Tente novamente.");
+    throw new Error(`Não foi possível gerar ${noun} em PDF. Tente novamente.`);
   }
   try {
-    await shareFile(uri, "application/pdf", ".pdf", "Compartilhar recibo");
+    await shareFile(uri, "application/pdf", ".pdf", dialogTitle);
   } catch (error) {
-    console.warn("Falha ao compartilhar o recibo:", error);
+    console.warn(`Falha ao compartilhar ${noun}:`, error);
     if (isUserFacing(error)) throw error;
-    throw new Error("O recibo foi gerado, mas não foi possível abrir o compartilhamento.");
+    throw new Error(
+      `${noun === "o recibo" ? "O recibo" : "A etiqueta"} foi gerad${noun === "o recibo" ? "o" : "a"}, mas não foi possível abrir o compartilhamento.`,
+    );
   }
 }

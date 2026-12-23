@@ -1,4 +1,5 @@
 import { parseInteger, parseMoney } from "./format";
+import { sortVariantsBySize } from "./sizeOrder";
 
 export type ProductFormErrors = Partial<
   Record<"name" | "category" | "price" | "cost" | "stock" | "lowStockAt", string>
@@ -18,9 +19,11 @@ export type ProductFormValues = {
 export function validateProductForm(values: ProductFormValues) {
   const parsedPrice = parseMoney(values.price);
   const parsedCost = values.cost.trim() ? parseMoney(values.cost) : 0;
-  const selectedVariants = Object.entries(values.variantQuantities)
-    .filter(([, quantity]) => quantity > 0)
-    .map(([label, quantity]) => ({ id: label, label, stock: quantity }));
+  const selectedVariants = sortVariantsBySize(
+    Object.entries(values.variantQuantities)
+      .filter(([, quantity]) => quantity > 0)
+      .map(([label, quantity]) => ({ id: label, label, stock: quantity })),
+  );
   const parsedStock =
     selectedVariants.length > 0
       ? selectedVariants.reduce((sum, variant) => sum + variant.stock, 0)

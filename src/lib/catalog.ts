@@ -14,6 +14,7 @@
 import { money, slugify } from "./format";
 import { formatPhoneInput } from "./customers";
 import { isLowStock } from "./stock";
+import { sortVariantsBySize } from "./sizeOrder";
 
 /**
  * Base do link público. Hoje GitHub Pages (mesmo lugar das páginas da
@@ -180,8 +181,8 @@ export function isProductInCatalog(product: CatalogProductInfo): boolean {
 }
 
 /** Tamanhos que aparecem no catálogo: só os com estoque. */
-export function catalogVariants<T extends { stock: number }>(variants: T[]): T[] {
-  return variants.filter((variant) => variant.stock > 0);
+export function catalogVariants<T extends { label: string; stock: number }>(variants: T[]): T[] {
+  return sortVariantsBySize(variants).filter((variant) => variant.stock > 0);
 }
 
 /**

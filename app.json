@@ -6,7 +6,9 @@
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#E9EEF5",
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "android": {
       "package": "com.vitrinefacil.app",
       "adaptiveIcon": {
@@ -15,8 +17,7 @@
         "monochromeImage": "./assets/adaptive-icon-monochrome.png",
         "backgroundColor": "#5B21B6"
       },
-      "softwareKeyboardLayoutMode": "resize",
-      "permissions": ["android.permission.RECORD_AUDIO"]
+      "softwareKeyboardLayoutMode": "resize"
     },
     "ios": {
       "bundleIdentifier": "com.vitrinefacil.app",
@@ -33,12 +34,19 @@
     "plugins": [
       "expo-sqlite",
       "expo-status-bar",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "O Vitrine Fácil usa a câmera para fotografar os produtos e ler códigos de barras da loja.",
+          "recordAudioAndroid": false
+        }
+      ],
       "expo-dev-client",
       [
         "expo-image-picker",
         {
           "photosPermission": "O Vitrine Fácil usa suas fotos para escolher a logo da loja e as fotos dos produtos.",
-          "cameraPermission": "O Vitrine Fácil usa a câmera para fotografar os produtos da loja."
+          "cameraPermission": "O Vitrine Fácil usa a câmera para fotografar os produtos e ler códigos de barras da loja."
         }
       ],
       [
@@ -59,8 +67,13 @@
       [
         "react-native-share",
         {
-          "android": ["com.whatsapp", "com.whatsapp.w4b"],
-          "ios": ["whatsapp"]
+          "android": [
+            "com.whatsapp",
+            "com.whatsapp.w4b"
+          ],
+          "ios": [
+            "whatsapp"
+          ]
         }
       ]
     ],

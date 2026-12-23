@@ -7,6 +7,7 @@
  * dd/mm/aaaa. Fotos não vão no CSV (só os dados cadastrais).
  */
 import { slugify } from "./format";
+import { sortVariantsBySize } from "./sizeOrder";
 import { RECEIVABLE_STATUS_LABEL, receivableStatus, saleBalance } from "./receivables";
 
 export type ExportProduct = {
@@ -17,7 +18,8 @@ export type ExportProduct = {
   stock: number;
   lowStockAt: number;
   color?: string | null;
-  variants: { label: string; stock: number }[];
+  barcode?: string | null;
+  variants: { label: string; stock: number; barcode?: string | null }[];
 };
 
 export type ExportCustomer = {
@@ -95,28 +97,39 @@ export function csvDate(value?: string | null): string {
   return `${day}/${month}/${date.getFullYear()}`;
 }
 
+/**
+ * Uma linha por variação (com o código dela, ou o do produto quando a
+ * variação não tem código próprio); produto sem variações, uma linha.
+ */
 export function productsCsv(products: ExportProduct[]): string {
+  const rows = products.flatMap((product) => {
+    const base = [product.name, product.category, product.color ?? ""];
+    const tail = [csvMoney(product.price), csvMoney(product.cost)];
+    if (product.variants.length === 0) {
+      return [[...base, "", product.barcode ?? "", ...tail, product.stock, product.lowStockAt]];
+    }
+    return sortVariantsBySize(product.variants).map((variant) => [
+      ...base,
+      variant.label,
+      variant.barcode ?? product.barcode ?? "",
+      ...tail,
+      variant.stock,
+      product.lowStockAt,
+    ]);
+  });
   return buildCsv(
     [
       "Produto",
       "Categoria",
       "Cor",
+      "Tamanho / variação",
+      "Código de barras",
       "Preço de venda",
       "Custo",
-      "Estoque total",
-      "Variações (estoque)",
+      "Estoque",
       "Alerta de estoque baixo em",
     ],
-    products.map((product) => [
-      product.name,
-      product.category,
-      product.color ?? "",
-      csvMoney(product.price),
-      csvMoney(product.cost),
-      product.stock,
-      product.variants.map((variant) => `${variant.label}: ${variant.stock}`).join(" | "),
-      product.lowStockAt,
-    ]),
+    rows,
   );
 }
 

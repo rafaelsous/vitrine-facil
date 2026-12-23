@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Modal,
   Pressable,
@@ -22,7 +22,21 @@ import {
   X,
 } from "lucide-react-native";
 
-import { ActionButtonPair, Chip, EmptyState, ListCountLabel, money, normalizeSearch } from "./UI";
+import {
+  ActionButtonPair,
+  Button,
+  Chip,
+  EmptyState,
+  Field,
+  ListCountLabel,
+  formatIntegerInput,
+  formatMoneyInput,
+  money,
+  normalizeSearch,
+  parseMoney,
+} from "./UI";
+import { BarcodeScannerModal, type ScanFeedback } from "./BarcodeScannerModal";
+import { barcodeSearchText, findByBarcode } from "../lib/barcode";
 import { DateField } from "./DateField";
 import { ProductThumbnail } from "./ProductThumbnail";
 import { CustomerPickerModal } from "./CustomerPickerModal";
@@ -424,6 +438,7 @@ function SaleFormHeader({
   totalCount,
   onChangeQuery,
   onChangeCategory,
+  onScanCode,
 }: Readonly<{
   query: string;
   categories: string[];
@@ -433,13 +448,22 @@ function SaleFormHeader({
   totalCount: number;
   onChangeQuery: (query: string) => void;
   onChangeCategory: (category: string) => void;
+  onScanCode: () => void;
 }>) {
   const colors = getThemeColors(isDark);
   return (
     <>
       <Text className="mb-3 text-base" style={{ color: colors.muted }}>
-        Toque nos produtos para adicionar à venda (pode ser mais de um)
+        Toque nos produtos ou leia o código de barras para adicionar à venda (pode ser mais de um)
       </Text>
+      <View className="mb-3">
+        <Button
+          label="Ler código"
+          accessibilityLabel="Ler código de barras para adicionar à venda"
+          secondary
+          onPress={onScanCode}
+        />
+      </View>
       <View
         className="mb-3 min-h-[56px] flex-row items-center rounded-3xl border px-4"
         style={{ backgroundColor: colors.surface, borderColor: colors.inputBorder }}
@@ -630,7 +654,7 @@ function filterProducts(products: Product[], query: string, category: string): P
       normalizeSearch(
         `${product.name} ${product.category} ${product.color ?? ""} ${product.variants
           .map((variant) => variant.label)
-          .join(" ")}`,
+          .join(" ")} ${barcodeSearchText(product)}`,
       ).includes(normalizedQuery);
     return matchesQuery && (category === "Todas" || product.category === category);
   });
@@ -705,7 +729,7 @@ export function SaleFormModal({
   onClose: () => void;
   onSaved: () => void;
 }>) {
-  const { products, customers, addCustomer, addSale, updateSale, isDark } = useApp();
+  const { products, customers, addCustomer, addProduct, addSale, updateSale, isDark } = useApp();
   const colors = getThemeColors(isDark);
   const insets = useSafeAreaInsets();
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -723,6 +747,19 @@ export function SaleFormModal({
   // Identifica esta tentativa de venda: se o toque/retry repetir, o
   // banco reconhece e não duplica venda, estoque nem receita.
   const [saleRequestId, setSaleRequestId] = useState(createRequestId);
+  // Leitor contínuo da venda e cadastro rápido de código desconhecido.
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [unknownCode, setUnknownCode] = useState<string | null>(null);
+  const [quickCode, setQuickCode] = useState<string | null>(null);
+  const [quickName, setQuickName] = useState("");
+  const [quickPrice, setQuickPrice] = useState("");
+  const [quickStock, setQuickStock] = useState("1");
+  const [quickCategory, setQuickCategory] = useState("Variedades");
+  const [quickError, setQuickError] = useState<string | null>(null);
+  const [quickSaving, setQuickSaving] = useState(false);
+  // Produto recém-cadastrado pelo código: entra no carrinho assim que
+  // a lista atualizada chegar do banco.
+  const pendingQuickCodeRef = useRef<string | null>(null);
 
   // Cada abertura recomeça limpa (nova venda) ou preenchida (edição),
   // ajustando o estado durante a renderização (sem efeito).
@@ -735,6 +772,9 @@ export function SaleFormModal({
       setQuery("");
       setCategory("Todas");
       setCustomerPickerOpen(false);
+      setScannerOpen(false);
+      setUnknownCode(null);
+      setQuickCode(null);
       setFeedback(null);
       setCart(initialCart(editingSale));
       setPayment(
@@ -785,12 +825,20 @@ export function SaleFormModal({
     if (method === "Fiado" && !dueDate) setDueDate(suggestedDueDate(saleDate));
   };
 
-  /** Toque no produto: adiciona 1 un. (1º tamanho com estoque, se houver). */
-  const addProductToCart = (product: Product) => {
+  /**
+   * Toque no produto: adiciona 1 un. (1º tamanho com estoque, se
+   * houver). Leitura de código da variante passa o tamanho lido.
+   * Retorna o retorno para a câmera, ou null quando adicionou pelo toque.
+   */
+  const addProductToCart = (product: Product, preferredVariantId?: string): ScanFeedback => {
+    const preferred = preferredVariantId
+      ? product.variants.find((candidate) => candidate.id === preferredVariantId)
+      : undefined;
     const variant =
       product.variants.length === 0
         ? undefined
-        : product.variants.find(
+        : (preferred ??
+          product.variants.find(
             (candidate) =>
               cartAvailableToAdd({
                 baseStock: candidate.stock,
@@ -799,10 +847,10 @@ export function SaleFormModal({
                 productId: product.id,
                 variantId: candidate.id,
               }) > 0,
-          );
+          ));
     if (product.variants.length > 0 && !variant) {
       notifyWarning(`Sem estoque de ${product.name} para adicionar mais.`);
-      return;
+      return { message: `Sem estoque de ${product.name}.`, ok: false };
     }
     const variantId = variant?.id ?? null;
     const available = cartAvailableToAdd({
@@ -813,8 +861,9 @@ export function SaleFormModal({
       variantId,
     });
     if (available < 1) {
-      notifyWarning(`Sem estoque de ${product.name} para adicionar mais.`);
-      return;
+      const sizePart = variant ? ` no tamanho ${variant.label}` : "";
+      notifyWarning(`Sem estoque de ${product.name}${sizePart} para adicionar mais.`);
+      return { message: `Sem estoque de ${product.name}${sizePart}.`, ok: false };
     }
     const inCart =
       cart.find((item) => item.productId === product.id && item.variantId === variantId)
@@ -832,7 +881,18 @@ export function SaleFormModal({
         inCart + available,
       ),
     );
+    const sizePart = variant ? ` · Tam. ${variant.label}` : "";
+    return {
+      message: `Adicionado: ${product.name}${sizePart} — ${money(product.price)}`,
+      ok: true,
+    };
   };
+
+  // O efeito do cadastro rápido chama a versão atual sem virar dependência.
+  const addToCartRef = useRef(addProductToCart);
+  useEffect(() => {
+    addToCartRef.current = addProductToCart;
+  });
 
   const productIsOut = (product: Product): boolean => {
     if (product.variants.length === 0) {
@@ -857,6 +917,81 @@ export function SaleFormModal({
         }) < 1,
     );
   };
+
+  /** Leitura contínua: achou adiciona e segue lendo; não achou, oferece cadastro. */
+  const handleScannedCode = (code: string): ScanFeedback => {
+    const match = findByBarcode(products, code);
+    if (!match) {
+      setUnknownCode(code);
+      return { message: `Código ${code} não encontrado.`, ok: false };
+    }
+    return addProductToCart(match.product, match.variant?.id);
+  };
+
+  const openQuickRegister = () => {
+    setQuickCode(unknownCode);
+    setUnknownCode(null);
+    setScannerOpen(false);
+    setQuickName("");
+    setQuickPrice("");
+    setQuickStock("1");
+    setQuickCategory("Variedades");
+    setQuickError(null);
+  };
+
+  const saveQuickProduct = async () => {
+    if (!quickCode) return;
+    const price = parseMoney(quickPrice);
+    const stock = Number(quickStock.replace(/\D/g, "")) || 0;
+    if (!quickName.trim()) {
+      setQuickError("Informe o nome do produto.");
+      return;
+    }
+    if (!Number.isFinite(price) || price <= 0) {
+      setQuickError("Informe um preço válido, como 49,90.");
+      return;
+    }
+    if (stock < 1) {
+      setQuickError("Informe pelo menos 1 unidade em estoque para vender agora.");
+      return;
+    }
+    setQuickSaving(true);
+    setQuickError(null);
+    try {
+      const warning = await addProduct({
+        name: quickName.trim(),
+        category: quickCategory,
+        price,
+        cost: 0,
+        stock,
+        lowStockAt: 3,
+        size: null,
+        color: null,
+        variants: [],
+        barcode: quickCode,
+        visibleInCatalog: true,
+      });
+      pendingQuickCodeRef.current = quickCode;
+      setQuickCode(null);
+      if (warning) notifyWarning(warning);
+      else notifySuccess("Produto cadastrado e adicionado à venda.");
+    } catch (error) {
+      setQuickError(errorMessage(error, "Não foi possível cadastrar o produto."));
+    } finally {
+      setQuickSaving(false);
+    }
+  };
+
+  // Cadastro rápido salvo: quando o produto aparece na lista, entra
+  // no carrinho uma vez só.
+  useEffect(() => {
+    const pending = pendingQuickCodeRef.current;
+    if (!pending) return;
+    const match = findByBarcode(products, pending);
+    if (!match) return;
+    pendingQuickCodeRef.current = null;
+    addToCartRef.current(match.product, match.variant?.id);
+  }, [products]);
 
   const save = async () => {
     if (!canSave) {
@@ -983,6 +1118,10 @@ export function SaleFormModal({
             totalCount={productList.totalCount}
             onChangeQuery={setQuery}
             onChangeCategory={setCategory}
+            onScanCode={() => {
+              dismissKeyboard();
+              setScannerOpen(true);
+            }}
           />
         </View>
 
@@ -1078,6 +1217,141 @@ export function SaleFormModal({
           }}
           onQuickAdd={addCustomer}
         />
+
+        <BarcodeScannerModal
+          visible={scannerOpen}
+          isDark={isDark}
+          title="Ler código"
+          continuous
+          onClose={() => {
+            setScannerOpen(false);
+            setUnknownCode(null);
+          }}
+          onScanned={handleScannedCode}
+          unknownCode={unknownCode}
+          onRegisterUnknown={openQuickRegister}
+          onDismissUnknown={() => setUnknownCode(null)}
+        />
+
+        {/* Cadastro rápido do código desconhecido: nome, preço e
+            estoque bastam para vender agora; o resto edita depois. */}
+        <Modal
+          visible={quickCode !== null}
+          animationType="slide"
+          onRequestClose={() => setQuickCode(null)}
+        >
+          <ModalKeyboardContainer style={{ backgroundColor: colors.background }}>
+            <View
+              className="flex-row items-center justify-between px-5 pb-2"
+              style={{ paddingTop: Math.max(insets.top, 16) + 8, flexShrink: 0 }}
+            >
+              <Text
+                accessibilityRole="header"
+                className="flex-1 text-2xl font-bold"
+                style={{ color: colors.text }}
+              >
+                Cadastrar produto
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Fechar cadastro rápido"
+                onPress={() => {
+                  dismissKeyboard();
+                  setQuickCode(null);
+                }}
+                className="min-h-[48px] min-w-[48px] items-center justify-center rounded-full border"
+                style={{ borderColor: colors.inputBorder, backgroundColor: colors.surface }}
+              >
+                <X color={colors.text} size={22} />
+              </Pressable>
+            </View>
+            <ScrollView
+              style={{ flex: 1 }}
+              contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+            >
+              <Text className="mb-4 text-base" style={{ color: colors.muted }}>
+                Código {quickCode ?? ""} — ao salvar, o produto já entra nesta venda.
+              </Text>
+              <Field
+                label="Nome do produto"
+                value={quickName}
+                onChangeText={setQuickName}
+                placeholder="Ex.: Blusa canelada"
+                required
+                autoCapitalize="sentences"
+              />
+              <Text className="mb-2 text-base font-semibold" style={{ color: colors.text }}>
+                Categoria
+              </Text>
+              <View className="mb-4 flex-row flex-wrap gap-y-2">
+                {["Roupas", "Calçados", "Bolsas", "Variedades"].map((item) => (
+                  <Chip
+                    key={item}
+                    label={item}
+                    selected={quickCategory === item}
+                    onPress={() => setQuickCategory(item)}
+                  />
+                ))}
+              </View>
+              <Field
+                label="Preço de venda (R$)"
+                value={quickPrice}
+                onChangeText={(value) => setQuickPrice(formatMoneyInput(value))}
+                keyboardType="decimal-pad"
+                placeholder="Ex.: 49,90"
+                required
+              />
+              <Field
+                label="Quantidade em estoque"
+                value={quickStock}
+                onChangeText={(value) => setQuickStock(formatIntegerInput(value))}
+                keyboardType="number-pad"
+                placeholder="Ex.: 10"
+                required
+              />
+              {quickError ? (
+                <Text
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="assertive"
+                  className="text-base font-semibold"
+                  style={{ color: colors.danger }}
+                >
+                  {quickError}
+                </Text>
+              ) : null}
+            </ScrollView>
+            <View
+              className="border-t px-5 pt-4"
+              style={{
+                borderColor: colors.border,
+                backgroundColor: colors.surface,
+                paddingBottom: bottomInsetPadding(insets.bottom, 16),
+                flexShrink: 0,
+              }}
+            >
+              <ActionButtonPair
+                primary={{
+                  label: "Cadastrar",
+                  accessibilityLabel: "Cadastrar produto e adicionar à venda",
+                  onPress: () => void saveQuickProduct(),
+                  disabled: quickSaving,
+                  loading: quickSaving,
+                }}
+                secondary={{
+                  label: "Voltar",
+                  accessibilityLabel: "Voltar sem cadastrar",
+                  onPress: () => {
+                    dismissKeyboard();
+                    setQuickCode(null);
+                  },
+                }}
+              />
+            </View>
+          </ModalKeyboardContainer>
+          <ToastViewport isDark={isDark} />
+        </Modal>
       </ModalKeyboardContainer>
       {/* Toast dentro do modal: o da raiz fica atrás da janela nativa
           do Modal, então erro ao salvar a venda não aparecia e a tela

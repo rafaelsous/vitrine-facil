@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { FlatList, Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { ChevronRight, Minus, Plus, TriangleAlert } from "lucide-react-native";
+import { Barcode, ChevronRight, Minus, Plus, TriangleAlert } from "lucide-react-native";
 
 import {
   ActionButtonPair,
@@ -36,6 +36,17 @@ import { ProductDetailModal } from "../components/DetailModals";
 import { ListPaginationFooter } from "../components/ListPaginationFooter";
 import { useIncrementalList } from "../components/useIncrementalList";
 import { validateProductForm, type ProductFormErrors } from "../lib/productForm";
+import {
+  barcodeConflict,
+  barcodeConflictMessage,
+  barcodeError,
+  barcodeSearchText,
+  eanCheckDigitWarning,
+  nextInternalBarcode,
+  nextInternalBarcodes,
+  normalizeBarcode,
+} from "../lib/barcode";
+import { BarcodeScannerModal } from "../components/BarcodeScannerModal";
 import { isLowStock, isOutOfStock, matchesStockFilter, type StockFilter } from "../lib/stock";
 
 import { Product, useApp } from "../store/AppStore";
@@ -58,6 +69,125 @@ const VARIATIONS_BY_CATEGORY: Record<string, string[]> = {
   Variedades: ["Único"],
   Outra: ["Único"],
 };
+
+/** Campos de código por tamanho na folha, atrás de um toque (não polui). */
+function VariantCodesFields(
+  props: Readonly<{
+    isDark: boolean;
+    show: boolean;
+    onToggle: () => void;
+    labels: string[];
+    variantBarcodes: Record<string, string>;
+    onChangeCode: (label: string, value: string) => void;
+    onScanCode: (label: string) => void;
+    onGenerateMissing: () => void;
+  }>,
+) {
+  const colors = getThemeColors(props.isDark);
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={
+          props.show ? "Ocultar códigos por tamanho" : "Mostrar códigos por tamanho"
+        }
+        accessibilityState={{ expanded: props.show }}
+        onPress={props.onToggle}
+        className="mb-2 mt-3 min-h-[48px] flex-row items-center gap-2"
+      >
+        <Barcode color={colors.primaryText} size={20} />
+        <Text className="text-base font-semibold" style={{ color: colors.primaryText }}>
+          {props.show ? "Ocultar códigos por tamanho" : "Códigos por tamanho"}
+        </Text>
+      </Pressable>
+      {props.show && props.labels.length === 0 ? (
+        <Text className="mb-2 text-base" style={{ color: colors.muted }}>
+          Escolha as quantidades primeiro: o campo de código aparece para cada tamanho com
+          quantidade.
+        </Text>
+      ) : null}
+      {props.show &&
+      props.labels.some((label) => !normalizeBarcode(props.variantBarcodes[label])) ? (
+        <View className="mb-3">
+          <Button
+            label="Gerar códigos internos"
+            accessibilityLabel="Gerar código interno para os tamanhos sem código"
+            secondary
+            onPress={props.onGenerateMissing}
+          />
+          <Text className="mt-2 text-base" style={{ color: colors.muted }}>
+            Gera um código VF para cada tamanho ainda sem código, sem repetir os já usados. Depois é
+            só imprimir a etiqueta de cada tamanho no detalhe do produto.
+          </Text>
+        </View>
+      ) : null}
+      {props.show
+        ? props.labels.map((label) => (
+            <View key={`code-${label}`} className="mb-2 flex-row items-end gap-3">
+              <View style={{ flex: 1 }}>
+                <Field
+                  label={`Código do tamanho ${label}`}
+                  value={props.variantBarcodes[label] ?? ""}
+                  onChangeText={(value) => props.onChangeCode(label, normalizeBarcode(value))}
+                  placeholder="Opcional"
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                />
+              </View>
+              <View className="mb-4">
+                <Button
+                  label="Ler"
+                  accessibilityLabel={`Ler código do tamanho ${label} com a câmera`}
+                  secondary
+                  onPress={() => props.onScanCode(label)}
+                />
+              </View>
+            </View>
+          ))
+        : null}
+    </>
+  );
+}
+
+/** Confere código do produto e dos tamanhos antes de salvar. */
+function barcodeFormError(params: {
+  products: Product[];
+  editingId?: string;
+  barcode: string;
+  variantBarcodes: Record<string, string>;
+  selectedVariants: { label: string }[];
+}): string | null {
+  const cleanBarcode = normalizeBarcode(params.barcode);
+  const codeError = barcodeError(cleanBarcode);
+  if (codeError) return codeError;
+  const conflict = barcodeConflict(params.products, cleanBarcode, {
+    productId: params.editingId,
+  });
+  if (conflict) return barcodeConflictMessage(cleanBarcode, conflict);
+  const seenVariantCodes = new Map<string, string>();
+  for (const variant of params.selectedVariants) {
+    const variantCode = normalizeBarcode(params.variantBarcodes[variant.label]);
+    if (variantCode) {
+      const previousLabel = seenVariantCodes.get(variantCode.toLowerCase());
+      if (previousLabel) {
+        return `O código ${variantCode} está nos tamanhos ${previousLabel} e ${variant.label}. Cada tamanho precisa de um código próprio.`;
+      }
+      seenVariantCodes.set(variantCode.toLowerCase(), variant.label);
+    }
+    const variantError = barcodeError(variantCode);
+    if (variantError) return `Tamanho ${variant.label}: ${variantError}`;
+    const variantConflict = barcodeConflict(params.products, variantCode, {
+      productId: params.editingId,
+      variantLabel: variant.label,
+    });
+    if (variantConflict) return barcodeConflictMessage(variantCode, variantConflict);
+    if (variantCode && cleanBarcode && variantCode.toLowerCase() === cleanBarcode.toLowerCase()) {
+      return `O código ${variantCode} está no produto e no tamanho ${variant.label}. Use um código só em um dos dois.`;
+    }
+  }
+  return null;
+}
+
 export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavigation }>) {
   const { products, addProduct, updateProduct, deleteProduct, isDark, isStoreDataReady } = useApp();
   const colors = getThemeColors(isDark);
@@ -86,6 +216,13 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
   const [visibleInCatalog, setVisibleInCatalog] = useState(true);
   const [removedPhotos, setRemovedPhotos] = useState<{ id: string; path: string }[]>([]);
   const [detailProductId, setDetailProductId] = useState<string>();
+  // Código de barras do produto e de cada tamanho (opcionais).
+  const [barcode, setBarcode] = useState("");
+  const [variantBarcodes, setVariantBarcodes] = useState<Record<string, string>>({});
+  const variantBarcodesSnapshot = useRef<Record<string, string>>({});
+  const [showVariantCodes, setShowVariantCodes] = useState(false);
+  // Leitor aberto para o produto ("product") ou para um tamanho (rótulo).
+  const [scannerTarget, setScannerTarget] = useState<string>();
 
   const lowStockCount = products.filter(isLowStock).length;
   const outOfStockCount = products.filter(isOutOfStock).length;
@@ -98,7 +235,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
       return normalizeSearch(
         `${product.name} ${product.category} ${product.color ?? ""} ${product.variants
           .map((variant) => variant.label)
-          .join(" ")}`,
+          .join(" ")} ${barcodeSearchText(product)}`,
       ).includes(normalizedQuery);
     });
   }, [products, query, stockFilter]);
@@ -123,6 +260,10 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
     setPhotoDrafts([]);
     setRemovedPhotos([]);
     setVisibleInCatalog(true);
+    setBarcode("");
+    setVariantBarcodes({});
+    setShowVariantCodes(false);
+    setScannerTarget(undefined);
     setErrors({});
     setEditingId(undefined);
     setOpen(false);
@@ -170,6 +311,15 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
     );
     setRemovedPhotos([]);
     setVisibleInCatalog(product.visibleInCatalog !== false);
+    setBarcode(product.barcode ?? "");
+    setVariantBarcodes(
+      Object.fromEntries(
+        product.variants
+          .filter((variant) => variant.barcode)
+          .map((variant) => [variant.label, variant.barcode as string]),
+      ),
+    );
+    setShowVariantCodes(product.variants.some((variant) => variant.barcode));
     setErrors({});
     setOpen(true);
   };
@@ -228,6 +378,19 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
 
+    const cleanBarcode = normalizeBarcode(barcode);
+    const formBarcodeError = barcodeFormError({
+      products,
+      editingId,
+      barcode,
+      variantBarcodes,
+      selectedVariants,
+    });
+    if (formBarcodeError) {
+      notifyError(formBarcodeError);
+      return;
+    }
+
     const data = {
       name: name.trim(),
       category: finalCategory,
@@ -236,7 +399,11 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
       stock: parsedStock,
       lowStockAt: parsedLowStockAt,
       size: null,
-      variants: selectedVariants,
+      variants: selectedVariants.map((variant) => ({
+        ...variant,
+        barcode: normalizeBarcode(variantBarcodes[variant.label]) || null,
+      })),
+      barcode: cleanBarcode || null,
       color: color.trim() || null,
       visibleInCatalog,
       photoChanges: {
@@ -310,6 +477,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
 
   const openVariants = () => {
     variantsSnapshot.current = { ...variantQuantities };
+    variantBarcodesSnapshot.current = { ...variantBarcodes };
     setVariantsOpen(true);
   };
   // Sair sem aplicar (tocar fora ou voltar do Android): volta às
@@ -318,6 +486,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
   const cancelVariants = () => {
     dismissKeyboard();
     setVariantQuantities(variantsSnapshot.current);
+    setVariantBarcodes(variantBarcodesSnapshot.current);
     setCustomVariant("");
     setVariantsOpen(false);
   };
@@ -489,6 +658,41 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
               placeholder="Ex.: Azul"
               helperText="Opcional"
             />
+            <Field
+              label="Código de barras"
+              value={barcode}
+              onChangeText={(value) => setBarcode(normalizeBarcode(value))}
+              placeholder="Leia com a câmera ou digite"
+              helperText={
+                eanCheckDigitWarning(barcode) ??
+                "Opcional. Sem código de fábrica? Gere um código interno e imprima a etiqueta no detalhe do produto."
+              }
+              autoCapitalize="characters"
+              autoCorrect={false}
+            />
+            <View className="mb-4 flex-row gap-3">
+              <View style={{ flex: 1 }}>
+                <Button
+                  label="Ler código"
+                  accessibilityLabel="Ler código de barras com a câmera"
+                  secondary
+                  onPress={() => {
+                    dismissKeyboard();
+                    setScannerTarget("product");
+                  }}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Button
+                  label="Gerar interno"
+                  accessibilityLabel="Gerar código interno do produto"
+                  secondary
+                  onPress={() =>
+                    setBarcode(nextInternalBarcode(products, Object.values(variantBarcodes)))
+                  }
+                />
+              </View>
+            </View>
             <Field
               label="Preço de venda (R$)"
               value={price}
@@ -744,6 +948,40 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
                   </View>
                 );
               })}
+              <VariantCodesFields
+                isDark={isDark}
+                show={showVariantCodes}
+                onToggle={() => setShowVariantCodes((current) => !current)}
+                labels={variationOptions.filter((label) => (variantQuantities[label] ?? 0) > 0)}
+                variantBarcodes={variantBarcodes}
+                onChangeCode={(label, value) =>
+                  setVariantBarcodes((current) => ({ ...current, [label]: value }))
+                }
+                onScanCode={(label) => {
+                  dismissKeyboard();
+                  setScannerTarget(label);
+                }}
+                onGenerateMissing={() => {
+                  const labels = variationOptions.filter(
+                    (label) => (variantQuantities[label] ?? 0) > 0,
+                  );
+                  const missing = labels.filter(
+                    (label) => !normalizeBarcode(variantBarcodes[label]),
+                  );
+                  if (missing.length === 0) return;
+                  const codes = nextInternalBarcodes(products, missing.length, [
+                    barcode,
+                    ...Object.values(variantBarcodes),
+                  ]);
+                  setVariantBarcodes((current) => {
+                    const next = { ...current };
+                    missing.forEach((label, index) => {
+                      next[label] = codes[index];
+                    });
+                    return next;
+                  });
+                }}
+              />
               <View className="mt-2 flex-row items-end gap-3">
                 <View className="flex-1">
                   <Field
@@ -782,13 +1020,33 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
                 secondary={{
                   label: "Limpar",
                   accessibilityLabel: "Limpar quantidades dos tamanhos",
-                  onPress: () => setVariantQuantities({}),
+                  onPress: () => {
+                    setVariantQuantities({});
+                    setVariantBarcodes({});
+                  },
                 }}
               />
             </View>
           </View>
         </ModalKeyboardContainer>
       </Modal>
+      <BarcodeScannerModal
+        visible={scannerTarget !== undefined}
+        isDark={isDark}
+        title={
+          scannerTarget === "product"
+            ? "Ler código do produto"
+            : `Ler código do tamanho ${scannerTarget ?? ""}`
+        }
+        onClose={() => setScannerTarget(undefined)}
+        onScanned={(code) => {
+          if (scannerTarget === "product") setBarcode(code);
+          else if (scannerTarget) {
+            setVariantBarcodes((current) => ({ ...current, [scannerTarget]: code }));
+          }
+          setScannerTarget(undefined);
+        }}
+      />
     </Screen>
   );
 }

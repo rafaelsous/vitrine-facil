@@ -59,7 +59,7 @@ const sale: ExportSale = {
 };
 
 describe("CSVs por tipo", () => {
-  it("produtos com variações e estoque", () => {
+  it("produtos com variações, estoque e código por linha", () => {
     const csv = productsCsv([
       {
         name: "Vestido; Midi",
@@ -69,13 +69,16 @@ describe("CSVs por tipo", () => {
         stock: 15,
         lowStockAt: 3,
         color: "Lavanda",
+        barcode: "7891000315507",
         variants: [
-          { label: "P", stock: 5 },
+          { label: "P", stock: 5, barcode: "VF000010" },
           { label: "M", stock: 10 },
         ],
       },
     ]);
-    expect(csv).toContain('"Vestido; Midi";Roupas;Lavanda;149,90;79,90;15;P: 5 | M: 10;3');
+    expect(csv).toContain("Código de barras");
+    expect(csv).toContain('"Vestido; Midi";Roupas;Lavanda;P;VF000010;149,90;79,90;5;3');
+    expect(csv).toContain('"Vestido; Midi";Roupas;Lavanda;M;7891000315507;149,90;79,90;10;3');
   });
 
   it("clientes com compras, total e a receber", () => {

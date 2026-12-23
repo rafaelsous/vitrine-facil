@@ -10,7 +10,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ChevronLeft, ChevronRight, TriangleAlert, X } from "lucide-react-native";
+import { ChevronLeft, ChevronRight, Minus, Plus, TriangleAlert, X } from "lucide-react-native";
 
 import { formatMoneyInput, money, moneyInputValue, parseMoney } from "../lib/format";
 import {
@@ -25,11 +25,12 @@ import { errorMessage, notifyError, notifySuccess, notifyWarning } from "../lib/
 import { customerStats, formatPhoneInput } from "../lib/customers";
 import { saleItemsSummary } from "../lib/saleCart";
 import { buildReceiptHtml, receiptFileName } from "../lib/receipt";
-import { shareReceiptPdf } from "../lib/shareExport";
+import { shareLabelPdf, shareReceiptPdf } from "../lib/shareExport";
+import { buildLabelHtml, canDrawCode128, labelFileName, nextInternalBarcode } from "../lib/barcode";
 import { Chip } from "./Chip";
 import { Field } from "./Field";
 import { formatDateBR } from "./DateField";
-import type { Customer, Product, Sale } from "../store/AppStore";
+import { useApp, type Customer, type Product, type Sale } from "../store/AppStore";
 import { getThemeColors } from "../theme";
 import { ActionButtonPair, Button } from "./Button";
 import { ProductThumbnail } from "./ProductThumbnail";
@@ -319,6 +320,159 @@ type ProductDetailProps = {
   onDelete: (product: Product) => void;
 };
 
+/** Código de barras e etiqueta própria no detalhe do produto. */
+function ProductBarcodeSection({
+  product,
+  isDark,
+}: Readonly<{ product: Product; isDark: boolean }>) {
+  const colors = getThemeColors(isDark);
+  const { products, currentStore, updateProduct } = useApp();
+  const [labelQuantity, setLabelQuantity] = useState(12);
+  const [labelBusy, setLabelBusy] = useState(false);
+
+  const generateInternalCode = async () => {
+    const code = nextInternalBarcode(products);
+    setLabelBusy(true);
+    try {
+      const warning = await updateProduct(product.id, {
+        name: product.name,
+        category: product.category,
+        price: product.price,
+        cost: product.cost,
+        stock: product.stock,
+        lowStockAt: product.lowStockAt,
+        size: null,
+        color: product.color ?? null,
+        variants: product.variants,
+        barcode: code,
+        visibleInCatalog: product.visibleInCatalog,
+      });
+      if (warning) notifyWarning(warning);
+      else notifySuccess(`Código interno ${code} gerado. Imprima a etiqueta e cole na peça.`);
+    } catch (error) {
+      notifyError(errorMessage(error, "Não foi possível gerar o código interno."));
+    } finally {
+      setLabelBusy(false);
+    }
+  };
+
+  const printLabel = async (code: string, variantLabel?: string) => {
+    if (!canDrawCode128(code)) {
+      notifyError(
+        "Este código tem caracteres que a etiqueta não desenha. Gere um código interno para etiquetar a peça.",
+      );
+      return;
+    }
+    setLabelBusy(true);
+    try {
+      await shareLabelPdf(
+        buildLabelHtml({
+          storeName: currentStore?.name ?? "Minha loja",
+          productName: product.name,
+          variantLabel,
+          price: product.price,
+          barcode: code,
+          quantity: labelQuantity,
+        }),
+        labelFileName(product.name, code),
+      );
+    } catch (error) {
+      notifyError(errorMessage(error, "Não foi possível gerar a etiqueta em PDF."));
+    } finally {
+      setLabelBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <InfoRow
+        label="Código de barras"
+        value={product.barcode ?? "Não informado"}
+        isDark={isDark}
+      />
+      {product.variants
+        .filter((variant) => variant.barcode)
+        .map((variant) => (
+          <InfoRow
+            key={`code-${variant.id}`}
+            label={`Código do tamanho ${variant.label}`}
+            value={variant.barcode as string}
+            isDark={isDark}
+          />
+        ))}
+      <View className="my-4">
+        <Text className="mb-2 text-base font-semibold" style={{ color: colors.text }}>
+          Etiqueta com código de barras
+        </Text>
+        <View className="mb-3 flex-row items-center gap-3">
+          <Text className="flex-1 text-base" style={{ color: colors.muted }}>
+            Quantidade de etiquetas na folha
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Diminuir quantidade de etiquetas"
+            disabled={labelQuantity <= 1}
+            onPress={() => setLabelQuantity((current) => Math.max(1, current - 1))}
+            className="min-h-[48px] min-w-[48px] items-center justify-center rounded-full border"
+            style={{ borderColor: colors.inputBorder, opacity: labelQuantity <= 1 ? 0.45 : 1 }}
+          >
+            <Minus color={colors.text} size={20} />
+          </Pressable>
+          <Text
+            accessibilityLabel={`Quantidade de etiquetas: ${labelQuantity}`}
+            className="min-w-[40px] text-center text-lg font-bold"
+            style={{ color: colors.text }}
+          >
+            {labelQuantity}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Aumentar quantidade de etiquetas"
+            disabled={labelQuantity >= 96}
+            onPress={() => setLabelQuantity((current) => Math.min(96, current + 1))}
+            className="min-h-[48px] min-w-[48px] items-center justify-center rounded-full border"
+            style={{ borderColor: colors.inputBorder, opacity: labelQuantity >= 96 ? 0.45 : 1 }}
+          >
+            <Plus color={colors.text} size={20} />
+          </Pressable>
+        </View>
+        {product.barcode ? (
+          <Button
+            label="Imprimir etiqueta"
+            accessibilityLabel={`Imprimir etiqueta de ${product.name}`}
+            secondary
+            disabled={labelBusy}
+            loading={labelBusy}
+            onPress={() => void printLabel(product.barcode as string)}
+          />
+        ) : (
+          <Button
+            label="Gerar código interno"
+            accessibilityLabel={`Gerar código interno de ${product.name}`}
+            secondary
+            disabled={labelBusy}
+            loading={labelBusy}
+            onPress={() => void generateInternalCode()}
+          />
+        )}
+        {product.variants
+          .filter((variant) => variant.barcode)
+          .map((variant) => (
+            <View key={`label-${variant.id}`} className="mt-3">
+              <Button
+                label={`Etiqueta do tamanho ${variant.label}`}
+                accessibilityLabel={`Imprimir etiqueta do tamanho ${variant.label} de ${product.name}`}
+                secondary
+                disabled={labelBusy}
+                onPress={() => void printLabel(variant.barcode as string, variant.label)}
+              />
+            </View>
+          ))}
+      </View>
+    </>
+  );
+}
+
 export function ProductDetailModal({
   product,
   isDark,
@@ -439,6 +593,7 @@ export function ProductDetailModal({
           onClose={() => setShareOpen(false)}
         />
       )}
+      <ProductBarcodeSection product={product} isDark={isDark} />
       <InfoRow
         label="Catálogo por link"
         value={product.visibleInCatalog === false ? "Oculto" : "Mostrando"}

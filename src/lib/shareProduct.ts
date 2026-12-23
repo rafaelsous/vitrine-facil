@@ -1,4 +1,5 @@
 import { money } from "./format";
+import { sortVariantsBySize } from "./sizeOrder";
 
 export type ShareableProduct = {
   name: string;
@@ -16,7 +17,7 @@ export function buildProductShareMessage(product: ShareableProduct): string {
     "Olá! Separei este produto para você:",
     `*${product.name}* — ${money(product.price)}`,
   ];
-  const availableSizes = product.variants
+  const availableSizes = sortVariantsBySize(product.variants)
     .filter((variant) => variant.stock > 0)
     .map((variant) => variant.label);
   if (availableSizes.length > 0) {
