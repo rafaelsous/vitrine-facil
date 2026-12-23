@@ -17,9 +17,10 @@ import { filterCustomersByQuery, formatPhoneInput } from "../lib/customers";
 import { errorMessage, notifyError, notifySuccess, notifyWarning } from "../lib/toast";
 import type { Customer } from "../store/AppStore";
 import { getThemeColors } from "../theme";
-import { Button } from "./Button";
+import { ActionButtonPair, Button } from "./Button";
 import { Field } from "./Field";
 import { ListPaginationFooter } from "./ListPaginationFooter";
+import { ListCountLabel } from "./ListScreen";
 import { ToastViewport } from "./Toast";
 import { useIncrementalList } from "./useIncrementalList";
 
@@ -164,14 +165,18 @@ export function CustomerPickerModal({
                   paddingBottom: Math.max(insets.bottom, 12),
                 }}
               >
-                <Button label="Cadastrar e selecionar" onPress={() => void saveQuickCustomer()} />
-                <View className="mt-3">
-                  <Button
-                    label="Voltar para a lista"
-                    secondary
-                    onPress={() => setFormOpen(false)}
-                  />
-                </View>
+                <ActionButtonPair
+                  primary={{
+                    label: "Cadastrar",
+                    accessibilityLabel: "Cadastrar e selecionar",
+                    onPress: () => void saveQuickCustomer(),
+                  }}
+                  secondary={{
+                    label: "Voltar",
+                    accessibilityLabel: "Voltar para a lista",
+                    onPress: () => setFormOpen(false),
+                  }}
+                />
               </View>
             </>
           ) : (
@@ -192,6 +197,11 @@ export function CustomerPickerModal({
                   style={{ color: colors.text }}
                 />
               </View>
+              <ListCountLabel
+                visibleCount={visibleCount}
+                totalCount={totalCount}
+                itemLabel="clientes"
+              />
               <FlatList
                 className="flex-1"
                 data={visibleItems}

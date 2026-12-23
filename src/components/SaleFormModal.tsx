@@ -23,7 +23,7 @@ import {
   X,
 } from "lucide-react-native";
 
-import { Button, Chip, EmptyState, money, normalizeSearch } from "./UI";
+import { ActionButtonPair, Chip, EmptyState, ListCountLabel, money, normalizeSearch } from "./UI";
 import { DateField } from "./DateField";
 import { ProductThumbnail } from "./ProductThumbnail";
 import { CustomerPickerModal } from "./CustomerPickerModal";
@@ -419,6 +419,8 @@ function SaleFormHeader({
   categories,
   category,
   isDark,
+  visibleCount,
+  totalCount,
   onChangeQuery,
   onChangeCategory,
 }: Readonly<{
@@ -426,6 +428,8 @@ function SaleFormHeader({
   categories: string[];
   category: string;
   isDark: boolean;
+  visibleCount: number;
+  totalCount: number;
   onChangeQuery: (query: string) => void;
   onChangeCategory: (category: string) => void;
 }>) {
@@ -480,6 +484,7 @@ function SaleFormHeader({
           />
         ))}
       </ScrollView>
+      <ListCountLabel visibleCount={visibleCount} totalCount={totalCount} itemLabel="produtos" />
     </>
   );
 }
@@ -563,18 +568,18 @@ function SaleFormFooterBar({
           </Text>
         </View>
       ) : null}
-      <View className="gap-3">
-        {/* Sem disabled por canSave: botão desabilitado não recebe o
-            toque e a usuária fica sem saber o que falta. Tocar com
-            algo faltando mostra o motivo no aviso acima. */}
-        <Button
-          label={editing ? "Salvar edição" : "Confirmar venda"}
-          onPress={onConfirm}
-          disabled={saving}
-          loading={saving}
-        />
-        <Button label="Cancelar" onPress={onCancel} secondary />
-      </View>
+      {/* Sem disabled por canSave: botão desabilitado não recebe o
+          toque e a usuária fica sem saber o que falta. Tocar com
+          algo faltando mostra o motivo no aviso acima. */}
+      <ActionButtonPair
+        primary={{
+          label: editing ? "Salvar edição" : "Confirmar venda",
+          onPress: onConfirm,
+          disabled: saving,
+          loading: saving,
+        }}
+        secondary={{ label: "Cancelar", onPress: onCancel }}
+      />
     </View>
   );
 }
@@ -869,6 +874,9 @@ export function SaleFormModal({
     try {
       if (editingSale) await updateSale(editingSale.id, sale);
       else await addSale(sale);
+      // Fecha antes de avisar, para o sucesso nascer já na tela de
+      // trás e ficar legível pelo tempo todo (ver ShareProductModal).
+      onSaved();
       notifySuccess(
         saleSuccessMessage({
           editing: Boolean(editingSale),
@@ -877,7 +885,6 @@ export function SaleFormModal({
           customerName: selectedCustomer?.name,
         }),
       );
-      onSaved();
     } catch (error) {
       const message = errorMessage(
         error,
@@ -950,6 +957,8 @@ export function SaleFormModal({
               categories={categories}
               category={category}
               isDark={isDark}
+              visibleCount={productList.visibleCount}
+              totalCount={productList.totalCount}
               onChangeQuery={setQuery}
               onChangeCategory={setCategory}
             />
@@ -1001,7 +1010,7 @@ export function SaleFormModal({
           }
         />
 
-        {/* Rodapé no fluxo: total sempre visível e botões empilhados. */}
+        {/* Rodapé no fluxo: total sempre visível e botões lado a lado. */}
         <SaleFormFooterBar
           itemCount={cart.length}
           unitCount={cartQuantity(cart)}

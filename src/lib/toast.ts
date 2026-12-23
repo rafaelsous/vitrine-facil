@@ -27,8 +27,23 @@ export function subscribeToasts(listener: Listener): () => void {
   return () => listeners.delete(listener);
 }
 
-function notify(type: ToastType, message: string, duration: number) {
-  const toast: ToastItem = { id: nextId++, type, message, duration };
+/**
+ * Duração legível: a base do tipo ou o tempo de ler a mensagem
+ * (~55 ms por caractere), o que for maior, com teto de 10 s. Sem
+ * isso, aviso longo (ex.: reserva do Expo Go ao compartilhar foto,
+ * ~160 caracteres) sumia em 4,5 s, antes de dar para ler.
+ */
+function readableDuration(base: number, message: string): number {
+  return Math.min(10_000, Math.max(base, message.length * 55));
+}
+
+function notify(type: ToastType, message: string, baseDuration: number) {
+  const toast: ToastItem = {
+    id: nextId++,
+    type,
+    message,
+    duration: readableDuration(baseDuration, message),
+  };
   listeners.forEach((listener) => listener(toast));
 }
 

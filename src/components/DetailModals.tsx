@@ -33,8 +33,7 @@ import { Field } from "./Field";
 import { formatDateBR } from "./DateField";
 import type { Customer, Product, Sale } from "../store/AppStore";
 import { getThemeColors } from "../theme";
-import { ActionLink } from "./ActionLink";
-import { Button } from "./Button";
+import { ActionButtonPair, Button } from "./Button";
 import { ProductThumbnail } from "./ProductThumbnail";
 import { ShareProductModal } from "./ShareProductModal";
 import { ToastViewport } from "./Toast";
@@ -129,15 +128,21 @@ function DetailShell({
             paddingBottom: Math.max(insets.bottom, 16),
           }}
         >
-          <Button label={editLabel} onPress={onEdit} />
-          <View className="mt-1 items-center">
-            <ActionLink
-              label={deleteLabel}
-              accessibilityLabel={deleteLabel}
-              tone="danger"
-              onPress={onDelete}
-            />
-          </View>
+          {/* Visível só o verbo (Editar/Excluir) para caber lado a
+              lado; o nome completo vai no leitor de tela. */}
+          <ActionButtonPair
+            primary={{
+              label: editLabel.split(" ")[0],
+              accessibilityLabel: editLabel,
+              onPress: onEdit,
+            }}
+            secondary={{
+              label: deleteLabel.split(" ")[0],
+              accessibilityLabel: deleteLabel,
+              destructive: true,
+              onPress: onDelete,
+            }}
+          />
         </View>
       </KeyboardAvoidingView>
       {/* Toast dentro do modal: o da raiz fica atrás da janela nativa
@@ -479,12 +484,14 @@ function SalePaymentForm({ balance, isDark, onCancel, onSubmit }: Readonly<SaleP
           />
         ))}
       </View>
-      {/* Empilhados em largura total: lado a lado, "Confirmar
-          pagamento" quebrava em duas linhas e desalinhava a altura. */}
-      <View className="gap-3">
-        <Button label="Confirmar pagamento" onPress={() => void submit()} />
-        <Button label="Cancelar" secondary onPress={onCancel} />
-      </View>
+      <ActionButtonPair
+        primary={{
+          label: "Confirmar",
+          accessibilityLabel: "Confirmar pagamento",
+          onPress: () => void submit(),
+        }}
+        secondary={{ label: "Cancelar", onPress: onCancel }}
+      />
     </View>
   );
 }

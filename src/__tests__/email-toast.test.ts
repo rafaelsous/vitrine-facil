@@ -40,6 +40,22 @@ describe("toast", () => {
     expect(received[3]).toMatchObject({ type: "warning" });
   });
 
+  it("mensagem longa fica tempo proporcional para ler, com teto", () => {
+    const received: { duration: number }[] = [];
+    const unsubscribe = subscribeToasts((toast) => received.push(toast));
+    notifyWarning("Curto.");
+    notifyWarning(
+      "No Expo Go o envio direto ao WhatsApp com foto não está disponível; o texto foi compartilhado pela folha do sistema. No APK instalado, a foto vai anexada.",
+    );
+    notifyError("x".repeat(400));
+    unsubscribe();
+    // Curta mantém a base do tipo; a longa (~160 caracteres) passa
+    // bem dos 4,5 s que não davam para ler; nenhuma passa de 10 s.
+    expect(received[0].duration).toBe(4500);
+    expect(received[1].duration).toBeGreaterThan(8000);
+    expect(received[2].duration).toBe(10_000);
+  });
+
   it("errorMessage usa a mensagem do erro ou o texto reserva", () => {
     expect(errorMessage(new Error("Estoque insuficiente."), "reserva")).toBe(
       "Estoque insuficiente.",

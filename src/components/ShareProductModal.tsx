@@ -8,7 +8,7 @@ import { buildProductShareMessage, isShareCancelled } from "../lib/shareProduct"
 import { notifyError, notifyWarning } from "../lib/toast";
 import type { Product } from "../store/AppStore";
 import { getThemeColors } from "../theme";
-import { Button } from "./Button";
+import { ActionButtonPair } from "./Button";
 import { ToastViewport } from "./Toast";
 
 type Props = {
@@ -42,10 +42,14 @@ export function ShareProductModal({ product, isDark, onClose }: Readonly<Props>)
   async function sendViaSystem(text: string) {
     const result = await Share.share({ message: text });
     if (result.action === Share.dismissedAction) return; // cancelou: sem aviso
+    // Fecha ANTES de avisar: emitido com o modal aberto, o aviso nasce
+    // no viewport de dentro dele, que desmonta no fechamento, e o da
+    // tela de trás já perdeu parte do tempo atrás da janela nativa —
+    // o aviso sumia antes de dar para ler.
+    onClose();
     notifyWarning(
       "No Expo Go o envio direto ao WhatsApp com foto não está disponível; o texto foi compartilhado pela folha do sistema. No APK instalado, a foto vai anexada.",
     );
-    onClose();
   }
 
   async function send() {
@@ -131,14 +135,17 @@ export function ShareProductModal({ product, isDark, onClose }: Readonly<Props>)
             }}
             placeholderTextColor={colors.placeholder}
           />
-          <View className="mt-5 gap-3">
-            <Button
-              label="Enviar no WhatsApp"
-              onPress={() => void send()}
-              loading={sharing}
-              disabled={!message.trim()}
+          <View className="mt-5">
+            <ActionButtonPair
+              primary={{
+                label: "Enviar",
+                accessibilityLabel: "Enviar no WhatsApp",
+                onPress: () => void send(),
+                loading: sharing,
+                disabled: !message.trim(),
+              }}
+              secondary={{ label: "Cancelar", onPress: onClose, disabled: sharing }}
             />
-            <Button label="Cancelar" secondary onPress={onClose} disabled={sharing} />
           </View>
         </View>
       </KeyboardAvoidingView>

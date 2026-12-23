@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  FlatList,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -9,16 +10,23 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { ChevronRight, Minus, Plus, Search, TriangleAlert } from "lucide-react-native";
+import { ChevronRight, Minus, Plus, TriangleAlert } from "lucide-react-native";
 
 import {
+  ActionButtonPair,
+  BottomActionBar,
   Button,
   Card,
   Chip,
   EmptyState,
   Field,
+  ListCountLabel,
   Screen,
+  SearchField,
   Title,
+  useCloseOnBlur,
+  useListRefreshControl,
+  type BlurNavigation,
   formatMoneyInput,
   money,
   moneyInputValue,
@@ -41,6 +49,13 @@ import { getThemeColors } from "../theme";
 
 const CATEGORIES = ["Roupas", "Calçados", "Bolsas", "Variedades", "Outra"];
 
+/** Rótulos do botão de salvar: visível curto, completo no leitor de tela. */
+function saveLabels(editingId: string | undefined) {
+  return editingId
+    ? { label: "Salvar edição", accessibilityLabel: "Salvar edição" }
+    : { label: "Salvar", accessibilityLabel: "Salvar produto" };
+}
+
 /** Variações sugeridas no popup, conforme a categoria escolhida. */
 const VARIATIONS_BY_CATEGORY: Record<string, string[]> = {
   Roupas: ["PP", "P", "M", "G", "GG", "XG", "36", "38", "40", "42", "44", "46", "48"],
@@ -49,10 +64,9 @@ const VARIATIONS_BY_CATEGORY: Record<string, string[]> = {
   Variedades: ["Único"],
   Outra: ["Único"],
 };
-export function ProductsScreen() {
+export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavigation }>) {
   const { products, addProduct, updateProduct, deleteProduct, isDark, isStoreDataReady } = useApp();
   const colors = getThemeColors(isDark);
-  const [scrollToTopSignal, setScrollToTopSignal] = useState(0);
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string>();
   const [name, setName] = useState("");
@@ -91,8 +105,7 @@ export function ProductsScreen() {
   }, [products, query, stockFilter]);
 
   const productList = useIncrementalList(filteredProducts, `${query}|${stockFilter}`);
-
-  const scrollToForm = () => setScrollToTopSignal((signal) => signal + 1);
+  const refreshControl = useListRefreshControl("Não foi possível atualizar os produtos.");
 
   const reset = () => {
     setName("");
@@ -112,10 +125,16 @@ export function ProductsScreen() {
     setOpen(false);
   };
 
+  // Trocar de aba fecha o formulário: ao voltar, aparece a lista.
+  useCloseOnBlur(navigation, () => {
+    reset();
+    setVariantsOpen(false);
+    setDetailProductId(undefined);
+  });
+
   const startNew = () => {
     reset();
     setOpen(true);
-    scrollToForm();
   };
 
   const edit = (product: Product) => {
@@ -149,7 +168,6 @@ export function ProductsScreen() {
     setRemovedPhotos([]);
     setErrors({});
     setOpen(true);
-    scrollToForm();
   };
 
   const addPhotos = (uris: string[]) =>
@@ -282,119 +300,98 @@ export function ProductsScreen() {
       [label]: Math.max(0, Math.min(9999, quantity)),
     }));
 
-  const renderProductList = () => {
-    if (products.length === 0 && !open) {
-      return (
-        <View className="mt-5">
-          <EmptyState
-            title="Nenhum produto ainda"
-            message="Cadastre o primeiro produto para controlar o estoque e registrar vendas."
-            actionLabel="Cadastrar primeiro produto"
-            onAction={startNew}
-          />
-        </View>
-      );
-    }
-    if (filteredProducts.length === 0) {
-      let filterMessage = "";
-      if (stockFilter === "out") filterMessage = "Nenhum produto esgotado. ";
-      else if (stockFilter === "low") filterMessage = "Nenhum produto com estoque baixo. ";
+  const renderProduct = (product: Product) => {
+    const isOut = product.stock === 0;
+    const isLow = !isOut && product.stock <= product.lowStockAt;
+    let stockColor: string = colors.success;
+    if (isOut) stockColor = colors.danger;
+    else if (isLow) stockColor = colors.warning;
+    const details = [product.category, product.color].filter(Boolean).join(" · ");
+    const variantSummary = product.variants
+      .map((variant) => `${variant.label}: ${variant.stock}`)
+      .join(" · ");
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Ver detalhes de ${product.name}`}
+        onPress={() => setDetailProductId(product.id)}
+        android_ripple={{ color: colors.selectedSurface }}
+      >
+        <Card className="mb-4">
+          <View className="flex-row items-start justify-between gap-3">
+            <ProductThumbnail photos={product.photos} isDark={isDark} productName={product.name} />
+            <View className="flex-1">
+              <Text className="text-lg font-bold" style={{ color: colors.text }}>
+                {product.name}
+              </Text>
+              <Text className="mt-1 text-base" style={{ color: colors.muted }}>
+                {details}
+              </Text>
+              {variantSummary ? (
+                <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
+                  Tamanhos — {variantSummary}
+                </Text>
+              ) : null}
+              <Text className="mt-2 text-lg font-bold" style={{ color: colors.primaryText }}>
+                {money(product.price)}
+              </Text>
+            </View>
+            <View className="items-end">
+              <Text className="text-lg font-bold" style={{ color: stockColor }}>
+                {product.stock} un.
+              </Text>
+              {(isOut || isLow) && (
+                <View className="mt-1 flex-row items-center gap-1">
+                  <TriangleAlert color={isOut ? colors.danger : colors.warning} size={16} />
+                  <Text
+                    className="text-sm font-semibold"
+                    style={{ color: isOut ? colors.danger : colors.warning }}
+                  >
+                    {isOut ? "Esgotado" : "Estoque baixo"}
+                  </Text>
+                </View>
+              )}
+            </View>
+          </View>
+          <View className="mt-2 flex-row items-center gap-1">
+            <Text className="text-sm font-semibold" style={{ color: colors.primaryText }}>
+              Ver detalhes
+            </Text>
+            <ChevronRight color={colors.primaryText} size={16} />
+          </View>
+        </Card>
+      </Pressable>
+    );
+  };
+
+  const renderEmptyList = () => {
+    if (products.length === 0) {
       return (
         <EmptyState
-          title="Nada encontrado"
-          message={`${filterMessage}Confira a busca ou limpe os filtros para ver todos os produtos.`}
-          actionLabel="Limpar busca e filtros"
-          onAction={() => {
-            setQuery("");
-            setStockFilter("all");
-          }}
+          title="Nenhum produto ainda"
+          message="Cadastre o primeiro produto pelo botão abaixo para controlar o estoque e registrar vendas."
         />
       );
     }
+    let filterMessage = "";
+    if (stockFilter === "out") filterMessage = "Nenhum produto esgotado. ";
+    else if (stockFilter === "low") filterMessage = "Nenhum produto com estoque baixo. ";
     return (
-      <>
-        {productList.visibleItems.map((product) => {
-          const isOut = product.stock === 0;
-          const isLow = !isOut && product.stock <= product.lowStockAt;
-          let stockColor: string = colors.success;
-          if (isOut) stockColor = colors.danger;
-          else if (isLow) stockColor = colors.warning;
-          const details = [product.category, product.color].filter(Boolean).join(" · ");
-          const variantSummary = product.variants
-            .map((variant) => `${variant.label}: ${variant.stock}`)
-            .join(" · ");
-          return (
-            <Pressable
-              key={product.id}
-              accessibilityRole="button"
-              accessibilityLabel={`Ver detalhes de ${product.name}`}
-              onPress={() => setDetailProductId(product.id)}
-              android_ripple={{ color: colors.selectedSurface }}
-            >
-              <Card className="mb-4">
-                <View className="flex-row items-start justify-between gap-3">
-                  <ProductThumbnail
-                    photos={product.photos}
-                    isDark={isDark}
-                    productName={product.name}
-                  />
-                  <View className="flex-1">
-                    <Text className="text-lg font-bold" style={{ color: colors.text }}>
-                      {product.name}
-                    </Text>
-                    <Text className="mt-1 text-base" style={{ color: colors.muted }}>
-                      {details}
-                    </Text>
-                    {variantSummary ? (
-                      <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
-                        Tamanhos — {variantSummary}
-                      </Text>
-                    ) : null}
-                    <Text className="mt-2 text-lg font-bold" style={{ color: colors.primaryText }}>
-                      {money(product.price)}
-                    </Text>
-                  </View>
-                  <View className="items-end">
-                    <Text className="text-lg font-bold" style={{ color: stockColor }}>
-                      {product.stock} un.
-                    </Text>
-                    {(isOut || isLow) && (
-                      <View className="mt-1 flex-row items-center gap-1">
-                        <TriangleAlert color={isOut ? colors.danger : colors.warning} size={16} />
-                        <Text
-                          className="text-sm font-semibold"
-                          style={{ color: isOut ? colors.danger : colors.warning }}
-                        >
-                          {isOut ? "Esgotado" : "Estoque baixo"}
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-                </View>
-                <View className="mt-2 flex-row items-center gap-1">
-                  <Text className="text-sm font-semibold" style={{ color: colors.primaryText }}>
-                    Ver detalhes
-                  </Text>
-                  <ChevronRight color={colors.primaryText} size={16} />
-                </View>
-              </Card>
-            </Pressable>
-          );
-        })}
-        <ListPaginationFooter
-          visibleCount={productList.visibleCount}
-          totalCount={productList.totalCount}
-          hasMore={productList.hasMore}
-          isDark={isDark}
-          onLoadMore={productList.loadMore}
-          itemLabel="produtos"
-        />
-      </>
+      <EmptyState
+        title="Nada encontrado"
+        message={`${filterMessage}Confira a busca ou limpe os filtros para ver todos os produtos.`}
+        actionLabel="Limpar busca e filtros"
+        onAction={() => {
+          setQuery("");
+          setStockFilter("all");
+        }}
+      />
     );
   };
 
   return (
-    <Screen scroll scrollToTopSignal={scrollToTopSignal} onNearEnd={productList.loadMore}>
+    <Screen>
+      {/* Cabeçalho fixo: título, busca e filtros não rolam; só a lista rola. */}
       <Title
         subtitle={
           products.length === 1 ? "1 produto cadastrado" : `${products.length} produtos cadastrados`
@@ -404,182 +401,202 @@ export function ProductsScreen() {
       </Title>
 
       {open ? (
-        <Card className="mb-5">
-          <Text
-            accessibilityRole="header"
-            className="mb-4 text-xl font-bold"
-            style={{ color: colors.text }}
-          >
-            {editingId ? "Editar produto" : "Novo produto"}
-          </Text>
-          <Field
-            label="Nome do produto"
-            value={name}
-            onChangeText={setName}
-            placeholder="Ex.: Blusa canelada"
-            required
-            error={errors.name}
-            autoCapitalize="sentences"
-          />
-          <Text className="mb-2 text-base font-semibold" style={{ color: colors.text }}>
-            Categoria
-          </Text>
-          <View className="mb-4 flex-row flex-wrap gap-y-2">
-            {CATEGORIES.map((item) => (
-              <Chip
-                key={item}
-                label={item}
-                selected={category === item}
-                onPress={() => setCategory(item)}
-              />
-            ))}
-          </View>
-          {category === "Outra" && (
-            <Field
-              label="Qual categoria?"
-              value={customCategory}
-              onChangeText={setCustomCategory}
-              placeholder="Ex.: Acessórios"
-              required
-              error={errors.category}
-            />
-          )}
-          <Field
-            label="Cor"
-            value={color}
-            onChangeText={setColor}
-            placeholder="Ex.: Azul"
-            helperText="Opcional"
-          />
-          <Field
-            label="Preço de venda (R$)"
-            value={price}
-            onChangeText={(value) => setPrice(formatMoneyInput(value))}
-            keyboardType="numeric"
-            placeholder="Ex.: 49,90"
-            required
-            error={errors.price}
-          />
-          <Field
-            label="Custo (R$)"
-            value={cost}
-            onChangeText={(value) => setCost(formatMoneyInput(value))}
-            keyboardType="numeric"
-            placeholder="Ex.: 25,00"
-            helperText="Opcional"
-            error={errors.cost}
-          />
-          <Text className="mb-2 text-base font-semibold" style={{ color: colors.text }}>
-            Tamanhos e quantidades
-          </Text>
-          {variantSummaryText ? (
-            <Text className="mb-2 text-base" style={{ color: colors.muted }}>
-              {variantSummaryText} — total {variantTotal} un.
-            </Text>
-          ) : (
-            <Text className="mb-2 text-base" style={{ color: colors.muted }}>
-              Nenhum tamanho escolhido: vale a quantidade única abaixo.
-            </Text>
-          )}
-          <View className="mb-4">
-            <Button
-              label={variantSummaryText ? "Editar tamanhos" : "Escolher tamanhos"}
-              onPress={() => setVariantsOpen(true)}
-              secondary
-            />
-          </View>
-          {!variantSummaryText && (
-            <Field
-              label="Quantidade em estoque"
-              value={stock}
-              onChangeText={(value) => setStock(value.replace(/\D/g, ""))}
-              keyboardType="numeric"
-              placeholder="Ex.: 10"
-              required
-              error={errors.stock}
-            />
-          )}
-          <Field
-            label="Alertar estoque baixo quando restarem (un.)"
-            value={lowStockAt}
-            onChangeText={(value) => setLowStockAt(value.replace(/\D/g, ""))}
-            keyboardType="numeric"
-            placeholder="Ex.: 3"
-            helperText="O produto entra no filtro Estoque baixo ao atingir essa quantidade. Use 0 para não alertar."
-            error={errors.lowStockAt}
-          />
-          <ProductPhotosField
-            photos={photoDrafts}
-            isDark={isDark}
-            onAddFromGallery={() => void handleGallery()}
-            onAddFromCamera={() => void handleCamera()}
-            onRemove={handleRemovePhoto}
-          />
-          <View className="flex-row gap-3">
-            <View className="flex-1">
-              <Button label={editingId ? "Salvar edição" : "Salvar produto"} onPress={save} />
-            </View>
-            <View className="flex-1">
-              <Button label="Cancelar" onPress={reset} secondary />
-            </View>
-          </View>
-        </Card>
-      ) : (
-        <Button label="+ Novo produto" onPress={startNew} />
-      )}
-
-      {products.length > 0 && (
-        <View
-          className="mb-4 mt-5 min-h-[56px] flex-row items-center rounded-3xl border px-4"
-          style={{ backgroundColor: colors.surface, borderColor: colors.inputBorder }}
+        /* Formulário em modo foco: rola no espaço da lista e a barra
+           inferior vira Salvar/Cancelar, sempre alcançável. */
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{ paddingBottom: 24 }}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          automaticallyAdjustKeyboardInsets
         >
-          <Search color={colors.muted} size={20} />
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Buscar produto, categoria, cor..."
-            placeholderTextColor={colors.placeholder}
-            accessibilityLabel="Buscar produtos"
-            returnKeyType="search"
-            className="min-h-[56px] flex-1 px-3 py-3 text-base"
-            style={{ color: colors.text }}
-          />
-          {query ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Limpar busca"
-              onPress={() => setQuery("")}
-              className="min-h-[44px] justify-center px-2"
+          <Card className="mb-5">
+            <Text
+              accessibilityRole="header"
+              className="mb-4 text-xl font-bold"
+              style={{ color: colors.text }}
             >
-              <Text className="text-base font-semibold" style={{ color: colors.primaryText }}>
-                Limpar
+              {editingId ? "Editar produto" : "Novo produto"}
+            </Text>
+            <Field
+              label="Nome do produto"
+              value={name}
+              onChangeText={setName}
+              placeholder="Ex.: Blusa canelada"
+              required
+              error={errors.name}
+              autoCapitalize="sentences"
+            />
+            <Text className="mb-2 text-base font-semibold" style={{ color: colors.text }}>
+              Categoria
+            </Text>
+            <View className="mb-4 flex-row flex-wrap gap-y-2">
+              {CATEGORIES.map((item) => (
+                <Chip
+                  key={item}
+                  label={item}
+                  selected={category === item}
+                  onPress={() => setCategory(item)}
+                />
+              ))}
+            </View>
+            {category === "Outra" && (
+              <Field
+                label="Qual categoria?"
+                value={customCategory}
+                onChangeText={setCustomCategory}
+                placeholder="Ex.: Acessórios"
+                required
+                error={errors.category}
+              />
+            )}
+            <Field
+              label="Cor"
+              value={color}
+              onChangeText={setColor}
+              placeholder="Ex.: Azul"
+              helperText="Opcional"
+            />
+            <Field
+              label="Preço de venda (R$)"
+              value={price}
+              onChangeText={(value) => setPrice(formatMoneyInput(value))}
+              keyboardType="numeric"
+              placeholder="Ex.: 49,90"
+              required
+              error={errors.price}
+            />
+            <Field
+              label="Custo (R$)"
+              value={cost}
+              onChangeText={(value) => setCost(formatMoneyInput(value))}
+              keyboardType="numeric"
+              placeholder="Ex.: 25,00"
+              helperText="Opcional"
+              error={errors.cost}
+            />
+            <Text className="mb-2 text-base font-semibold" style={{ color: colors.text }}>
+              Tamanhos e quantidades
+            </Text>
+            {variantSummaryText ? (
+              <Text className="mb-2 text-base" style={{ color: colors.muted }}>
+                {variantSummaryText} — total {variantTotal} un.
               </Text>
-            </Pressable>
-          ) : null}
-        </View>
+            ) : (
+              <Text className="mb-2 text-base" style={{ color: colors.muted }}>
+                Nenhum tamanho escolhido: vale a quantidade única abaixo.
+              </Text>
+            )}
+            <View className="mb-4">
+              <Button
+                label={variantSummaryText ? "Editar tamanhos" : "Escolher tamanhos"}
+                onPress={() => setVariantsOpen(true)}
+                secondary
+              />
+            </View>
+            {!variantSummaryText && (
+              <Field
+                label="Quantidade em estoque"
+                value={stock}
+                onChangeText={(value) => setStock(value.replace(/\D/g, ""))}
+                keyboardType="numeric"
+                placeholder="Ex.: 10"
+                required
+                error={errors.stock}
+              />
+            )}
+            <Field
+              label="Alertar estoque baixo quando restarem (un.)"
+              value={lowStockAt}
+              onChangeText={(value) => setLowStockAt(value.replace(/\D/g, ""))}
+              keyboardType="numeric"
+              placeholder="Ex.: 3"
+              helperText="O produto entra no filtro Estoque baixo ao atingir essa quantidade. Use 0 para não alertar."
+              error={errors.lowStockAt}
+            />
+            <ProductPhotosField
+              photos={photoDrafts}
+              isDark={isDark}
+              onAddFromGallery={() => void handleGallery()}
+              onAddFromCamera={() => void handleCamera()}
+              onRemove={handleRemovePhoto}
+            />
+          </Card>
+        </ScrollView>
+      ) : (
+        <>
+          {products.length > 0 && (
+            <SearchField
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Buscar produto, categoria, cor..."
+              accessibilityLabel="Buscar produtos"
+            />
+          )}
+          {products.length > 0 && (
+            <View className="mb-2 flex-row flex-wrap gap-y-2">
+              <Chip
+                label={`Todos (${products.length})`}
+                selected={stockFilter === "all"}
+                onPress={() => setStockFilter("all")}
+              />
+              <Chip
+                label={`Estoque baixo (${lowStockCount})`}
+                selected={stockFilter === "low"}
+                onPress={() => setStockFilter("low")}
+              />
+              <Chip
+                label={`Esgotados (${outOfStockCount})`}
+                selected={stockFilter === "out"}
+                onPress={() => setStockFilter("out")}
+              />
+            </View>
+          )}
+          <ListCountLabel
+            visibleCount={productList.visibleCount}
+            totalCount={productList.totalCount}
+            itemLabel="produtos"
+          />
+          <FlatList
+            style={{ flex: 1 }}
+            data={productList.visibleItems}
+            keyExtractor={(item) => item.id}
+            renderItem={({ item }) => renderProduct(item)}
+            onEndReached={productList.loadMore}
+            onEndReachedThreshold={0.4}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            nestedScrollEnabled
+            removeClippedSubviews={false}
+            contentContainerStyle={{ paddingBottom: 24 }}
+            refreshControl={refreshControl}
+            ListEmptyComponent={renderEmptyList()}
+            ListFooterComponent={
+              <ListPaginationFooter
+                visibleCount={productList.visibleCount}
+                totalCount={productList.totalCount}
+                hasMore={productList.hasMore}
+                isDark={isDark}
+                onLoadMore={productList.loadMore}
+                itemLabel="produtos"
+              />
+            }
+          />
+        </>
       )}
 
-      {products.length > 0 && (
-        <View className="mb-4 flex-row flex-wrap gap-y-2">
-          <Chip
-            label={`Todos (${products.length})`}
-            selected={stockFilter === "all"}
-            onPress={() => setStockFilter("all")}
+      {/* Ação primária fixa inferior, padrão das telas de lista. */}
+      <BottomActionBar>
+        {open ? (
+          <ActionButtonPair
+            primary={{ ...saveLabels(editingId), onPress: save }}
+            secondary={{ label: "Cancelar", onPress: reset }}
           />
-          <Chip
-            label={`Estoque baixo (${lowStockCount})`}
-            selected={stockFilter === "low"}
-            onPress={() => setStockFilter("low")}
-          />
-          <Chip
-            label={`Esgotados (${outOfStockCount})`}
-            selected={stockFilter === "out"}
-            onPress={() => setStockFilter("out")}
-          />
-        </View>
-      )}
+        ) : (
+          <Button label="Novo produto" onPress={startNew} />
+        )}
+      </BottomActionBar>
 
-      {renderProductList()}
       <ProductDetailModal
         product={products.find((item) => item.id === detailProductId)}
         isDark={isDark}
@@ -698,13 +715,15 @@ export function ProductsScreen() {
                 </View>
               </View>
             </ScrollView>
-            <View className="mt-3 flex-row gap-3">
-              <View className="flex-1">
-                <Button label="Confirmar tamanhos" onPress={() => setVariantsOpen(false)} />
-              </View>
-              <View className="flex-1">
-                <Button label="Limpar" secondary onPress={() => setVariantQuantities({})} />
-              </View>
+            <View className="mt-3">
+              <ActionButtonPair
+                primary={{
+                  label: "Confirmar",
+                  accessibilityLabel: "Confirmar tamanhos",
+                  onPress: () => setVariantsOpen(false),
+                }}
+                secondary={{ label: "Limpar", onPress: () => setVariantQuantities({}) }}
+              />
             </View>
           </View>
         </KeyboardAvoidingView>

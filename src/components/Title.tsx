@@ -6,14 +6,15 @@ import { useApp } from "../store/AppStore";
 export function Title({
   children,
   subtitle,
-}: Readonly<{ children: React.ReactNode; subtitle?: string }>) {
+  compact = false,
+}: Readonly<{ children: React.ReactNode; subtitle?: string; compact?: boolean }>) {
   const { isDark } = useApp();
   const colors = getThemeColors(isDark);
   return (
-    <View className="mb-5 mt-4">
+    <View className={compact ? "mb-3 mt-2" : "mb-5 mt-4"}>
       <Text
         accessibilityRole="header"
-        className="text-3xl font-bold tracking-tight"
+        className={`${compact ? "text-2xl" : "text-3xl"} font-bold tracking-tight`}
         style={{ color: colors.text }}
       >
         {children}

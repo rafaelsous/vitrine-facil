@@ -12,13 +12,37 @@ validada com uma loja real como caso-piloto.
 
 ## Funcionalidades
 
-- **Conta e lojas**: cadastro e login com e-mail e senha, recuperação de
+As telas de lista (Produtos, Vendas, Clientes e Financeiro) seguem o
+mesmo padrão: **cabeçalho fixo** no topo (título, busca e filtros nunca
+rolam para fora da tela), **só a lista rola** abaixo dele, com
+paginação incremental de 20 em 20 ao rolar, e a **ação primária de
+criar sempre na barra fixa inferior**, acima da tab bar e alcançável
+com o polegar (Novo produto, Registrar nova venda, Novo cliente,
+
+- Despesa/+ Entrada). No formulário de cadastro/edição, a mesma barra
+  inferior vira Salvar/Cancelar. A contagem "Exibindo X de Y" fica no
+  cabeçalho fixo, visível sem rolar até o fim da lista (no fim só resta
+  o botão "Carregar mais"). Formulário aberto não sobrevive à troca de
+  aba: ao voltar, a tela aparece na lista. Todo par de ações de
+  confirmação (Salvar/Cancelar, Confirmar/Cancelar, Editar/Excluir,
+  popup de confirmação) fica lado a lado, nunca empilhado. No
+  Financeiro, o resumo do mês é uma faixa compacta, os filtros vêm
+  recolhidos pelo título "Filtros" (com o filtro ativo resumido ao lado)
+  e o resumo dos resultados filtrados fica em faixa fixa entre a lista
+  e a barra de ação, sempre visível sem cobrir movimentações. As peças
+  compartilhadas do padrão (busca, contagem, barra inferior,
+  pull-to-refresh, fechar ao trocar de aba) ficam em
+  `src/components/ListScreen.tsx`; o par de botões, em
+  `src/components/Button.tsx` (`ActionButtonPair`); e a seção
+  recolhível pelo título, em `src/components/CollapsibleSection.tsx`.
+
+* **Conta e lojas**: cadastro e login com e-mail e senha, recuperação de
   senha, múltiplas lojas vinculadas ao mesmo usuário, logo da loja
-  (opcional, com recorte quadrado) e tema dinâmico: por padrão acompanha o tema do dispositivo (claro/escuro, reagindo à troca no sistema), e na aba Conta, na seção Aparência, um botão único alterna entre claro, escuro e automático (ícone de sol, lua ou contraste, mostrando o estado atual). A aba Conta é organizada em seções: Conta, Aparência, Lojas vinculadas e Exportar dados da loja.
-- **Início**: saldo do mês (entradas − saídas), **card "Total a receber"**
+  (opcional, com recorte quadrado) e tema dinâmico: por padrão acompanha o tema do dispositivo (claro/escuro, reagindo à troca no sistema), e na aba Conta, na seção Aparência, um botão único alterna entre claro, escuro e automático (ícone de sol, lua ou contraste, mostrando o estado atual). A aba Conta é organizada em seções: Conta, Aparência, Lojas vinculadas e Exportar dados da loja — esta última recolhível pelo título e oculta por padrão, para não ocupar a tela de quem só passou pela Conta.
+* **Início**: saldo do mês (entradas − saídas), **card "Total a receber"**
   (soma dos fiados em aberto, com destaque dos vencidos; toque abre as
   Vendas), itens em estoque, produtos com estoque baixo e acesso rápido.
-- **Produtos**: cadastro, edição e exclusão, com categoria, cor, preço de
+* **Produtos**: cadastro, edição e exclusão, com categoria, cor, preço de
   venda e custo (com formatação monetária enquanto digita) e **vários
   tamanhos no mesmo produto** — um popup mostra as variações da categoria
   (ex.: PP–XG e numerações para roupas, 33–45 para calçados) para informar
@@ -48,14 +72,14 @@ validada com uma loja real como caso-piloto.
   busca sem diferenciar acentos, filtro por
   **Todos / Estoque baixo / Esgotados** (com contagem) e alertas de
   estoque baixo/esgotado.
-- **Clientes**: cadastro com nome, telefone/WhatsApp (com máscara) e
+* **Clientes**: cadastro com nome, telefone/WhatsApp (com máscara) e
   observações; busca por nome/telefone; cada cliente mostra o resumo do
   histórico (nº de compras, total comprado, categoria que mais compra) e
   quanto tem a receber no fiado. Tocar num cliente abre a **tela de
   detalhes** (mesmo formato de produto e venda), com telefone,
   observações, histórico resumido, últimas compras e as ações de
   editar/excluir no rodapé.
-- **Vendas**: abre só com a **listagem de vendas** (busca por produto,
+* **Vendas**: abre só com a **listagem de vendas** (busca por produto,
   cliente ou pagamento, selo do fiado A receber / Parcial / Vencido /
   Pago e paginação ao rolar). O botão fixo **Registrar nova venda**, na
   parte inferior, abre a tela própria de registro
@@ -111,7 +135,7 @@ validada com uma loja real como caso-piloto.
   tela do formulário, que continua aberta para corrigir. Registrar uma
   venda baixa o estoque automaticamente. Vendas antigas sem cliente
   aparecem como "Sem cliente"; ao editá-las, é preciso selecionar um.
-- **Exportar dados**: na aba Conta, linhas compactas (ícone, nome e contagem de registros) para exportar **produtos,
+* **Exportar dados**: na aba Conta, na seção recolhível "Exportar dados da loja" (oculta por padrão; tocar no título exibe), linhas compactas (ícone, nome e contagem de registros) para exportar **produtos,
   clientes, vendas (uma linha por item) e financeiro** da loja ativa
   em CSV (um arquivo por tipo, pela folha de compartilhamento do
   sistema — WhatsApp, e-mail, Drive etc.). O formato abre direto no
@@ -120,23 +144,24 @@ validada com uma loja real como caso-piloto.
   dd/mm/aaaa. Só entram dados da loja ativa; as **fotos dos produtos
   não vão no CSV**. É uma cópia para consulta/conferência — não é o
   backup do banco (ver "Backup semanal do Supabase").
-- **Rede lenta/dados móveis**: o login e a abertura do app não esperam
+* **Rede lenta/dados móveis**: o login e a abertura do app não esperam
   baixar todos os dados — o app entra com o cache local da loja
   (AsyncStorage, sem URLs de foto/logo) e atualiza em segundo plano; as
   consultas de carga rodam em paralelo, só com as colunas necessárias, e
   as recargas automáticas (realtime/volta ao app) são agrupadas. As
   requisições têm timeout (25s; 120s para upload no Storage) com
   mensagem de conexão em português, em vez de travar para sempre.
-- **Financeiro**: saldo, entradas e saídas do mês, filtros cumulativos
+* **Financeiro**: saldo, entradas e saídas do mês, filtros cumulativos
   por período (data inicial e final em dd/MM/yyyy, com o calendário
   próprio do app, só data sem hora) e por
   tipo de movimentação (Entradas/Saídas; nenhum marcado traz os dois
   tipos, sempre respeitando o período) — a lista mostra só o que
-  coincide com os filtros ativos e um rodapé "Resumo dos resultados"
-  fecha a lista com quantidade exibida, entradas, saídas e saldo, lançamento manual de despesas e outras entradas,
+  coincide com os filtros ativos e a faixa fixa "Resumo dos resultados",
+  entre a lista e a barra de ação, mostra quantidade, entradas, saídas e
+  saldo de todos os filtrados, lançamento manual de despesas e outras entradas,
   edição e exclusão. Receitas vinculadas a
   vendas só são alteradas editando a própria venda, para não dessincronizar.
-- **Experiência**: skeleton loaders, indicador bloqueante durante
+* **Experiência**: skeleton loaders, indicador bloqueante durante
   processamentos, pull-to-refresh, mensagens de erro em linguagem simples,
   validação com erro no próprio campo, notificações toast próprias e
   popup de confirmação próprio (`src/components/ConfirmDialog.tsx`, no
@@ -155,14 +180,18 @@ validada com uma loja real como caso-piloto.
   ícone e cor por tipo: sucesso, informação, atenção e erro) são
   renderizados também dentro dos modais de tela cheia (venda, detalhes,
   seleção de cliente, compartilhamento no WhatsApp e calendário),
-  porque o modal é uma janela nativa que cobre o toast da raiz. Valores no
+  porque o modal é uma janela nativa que cobre o toast da raiz. A
+  duração do toast cresce com o tamanho da mensagem (teto de 10 s) e
+  aviso emitido ao fechar um modal é disparado depois do fechamento,
+  para nascer já na tela de trás e ficar legível pelo tempo todo.
+  Valores no
   formato brasileiro
   (ex.: `1.234,56`).
 
-- **Listas longas paginadas**: Produtos, seleção de produto e histórico
+* **Listas longas paginadas**: Produtos, seleção de produto e histórico
   em Vendas, movimentações do Financeiro, Clientes e o seletor de cliente
   mostram inicialmente 20 registros e carregam mais 20 ao rolar até
-  perto do fim (com contador "Mostrando X de Y" e botão "Carregar mais");
+  perto do fim (contador "Exibindo X de Y" no cabeçalho fixo e botão "Carregar mais" no fim da lista);
   mudar busca ou filtro volta para a primeira página.
 
 ## Acessibilidade e design
@@ -665,7 +694,9 @@ usuário e a loja recém-criados.
   PDF (HTML e escape de textos do usuário, fiado parcial), calendário próprio e validações
   de data da venda/vencimento, id de requisição, seleção/câmera
   de fotos do produto e logo da loja (módulos do Expo mockados),
-  componentes básicos e contraste dos temas claro e escuro; o CI
+  componentes básicos, o padrão das telas de lista (cabeçalho fixo,
+  paginação incremental e ação primária inferior) e contraste dos
+  temas claro e escuro; o CI
   (`.github/workflows/ci.yml`) roda typecheck, lint, Sonar, Prettier e
   testes com cobertura a cada push/pull request. A análise do
   SonarCloud roda via CI (a análise automática não importa cobertura):

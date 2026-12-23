@@ -13,7 +13,19 @@ import {
   type LucideIcon,
 } from "lucide-react-native";
 
-import { ActionLink, Button, Card, EmptyState, Field, Screen, Title } from "../components/UI";
+import {
+  ActionButtonPair,
+  ActionLink,
+  Button,
+  Card,
+  CollapsibleSection,
+  EmptyState,
+  Field,
+  Screen,
+  Title,
+  useCloseOnBlur,
+  type BlurNavigation,
+} from "../components/UI";
 import { StoreLogoPicker } from "../components/StoreLogoPicker";
 
 import { useApp } from "../store/AppStore";
@@ -110,7 +122,7 @@ function SettingRow({
   );
 }
 
-export function AccountScreen() {
+export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNavigation }>) {
   const {
     currentUser,
     currentStore,
@@ -167,6 +179,9 @@ export function AccountScreen() {
     setNameError(undefined);
     setOpen(false);
   };
+
+  // Trocar de aba fecha o formulário de loja: ao voltar, aparece a conta.
+  useCloseOnBlur(navigation, () => resetForm());
 
   const startNewStore = () => {
     resetForm();
@@ -316,17 +331,14 @@ export function AccountScreen() {
             compact={Boolean(editingStoreId)}
             optional
           />
-          <View className="flex-row gap-3">
-            <View className="flex-1">
-              <Button
-                label={editingStoreId ? "Salvar edição" : "Salvar loja"}
-                onPress={saveStore}
-              />
-            </View>
-            <View className="flex-1">
-              <Button label="Cancelar" onPress={resetForm} secondary />
-            </View>
-          </View>
+          <ActionButtonPair
+            primary={{
+              label: editingStoreId ? "Salvar edição" : "Salvar",
+              accessibilityLabel: editingStoreId ? "Salvar edição" : "Salvar loja",
+              onPress: saveStore,
+            }}
+            secondary={{ label: "Cancelar", onPress: resetForm }}
+          />
         </Card>
       )}
       {stores.length === 0 ? (
@@ -392,31 +404,32 @@ export function AccountScreen() {
       )}
 
       {currentStore ? (
-        <>
-          <SectionTitle colors={colors}>Exportar dados da loja</SectionTitle>
-          <Card>
-            <Text className="text-base" style={{ color: colors.muted }}>
-              Planilha CSV da loja ativa ({currentStore.name}) para enviar por WhatsApp, e-mail ou
-              salvar onde quiser. As fotos dos produtos não vão no arquivo.
-            </Text>
-            <View className="mt-2">
-              {exportRows.map((row, index) => (
-                <SettingRow
-                  key={row.kind}
-                  icon={row.icon}
-                  label={row.label}
-                  detail={`${row.count} ${row.count === 1 ? "registro" : "registros"} · CSV`}
-                  accessibilityLabel={`Exportar ${row.label.toLowerCase()}, ${row.count} ${row.count === 1 ? "registro" : "registros"}`}
-                  busy={exporting === row.kind}
-                  disabled={exporting !== null && exporting !== row.kind}
-                  last={index === exportRows.length - 1}
-                  onPress={() => void exportData(row.kind)}
-                  colors={colors}
-                />
-              ))}
-            </View>
-          </Card>
-        </>
+        <View className="mt-6">
+          <CollapsibleSection title="Exportar dados da loja" summary="CSV da loja ativa">
+            <Card>
+              <Text className="text-base" style={{ color: colors.muted }}>
+                Planilha CSV da loja ativa ({currentStore.name}) para enviar por WhatsApp, e-mail ou
+                salvar onde quiser. As fotos dos produtos não vão no arquivo.
+              </Text>
+              <View className="mt-2">
+                {exportRows.map((row, index) => (
+                  <SettingRow
+                    key={row.kind}
+                    icon={row.icon}
+                    label={row.label}
+                    detail={`${row.count} ${row.count === 1 ? "registro" : "registros"} · CSV`}
+                    accessibilityLabel={`Exportar ${row.label.toLowerCase()}, ${row.count} ${row.count === 1 ? "registro" : "registros"}`}
+                    busy={exporting === row.kind}
+                    disabled={exporting !== null && exporting !== row.kind}
+                    last={index === exportRows.length - 1}
+                    onPress={() => void exportData(row.kind)}
+                    colors={colors}
+                  />
+                ))}
+              </View>
+            </Card>
+          </CollapsibleSection>
+        </View>
       ) : null}
 
       <View className="mb-2 mt-8">

@@ -3,15 +3,15 @@ import { Modal, Pressable, Text, View } from "react-native";
 import { TriangleAlert } from "lucide-react-native";
 import { ConfirmRequest, subscribeConfirmRequests } from "../lib/confirm";
 import { getThemeColors } from "../theme";
-import { Button } from "./Button";
+import { ActionButtonPair } from "./Button";
 
 /**
  * Popup de confirmação no visual do app (tema claro/escuro), no lugar
  * do Alert nativo. Montado uma vez na raiz (App.tsx); as telas pedem a
  * confirmação com confirmAction() de src/lib/confirm.ts.
  *
- * Tocar fora ou o botão voltar do Android cancelam. Os botões ficam
- * empilhados em largura total para o texto nunca quebrar de linha.
+ * Tocar fora ou o botão voltar do Android cancelam. Confirmar e
+ * cancelar ficam lado a lado, como todo par de ação do app.
  */
 export function ConfirmDialogViewport({ isDark }: Readonly<{ isDark: boolean }>) {
   const colors = getThemeColors(isDark);
@@ -100,18 +100,19 @@ export function ConfirmDialogViewport({ isDark }: Readonly<{ isDark: boolean }>)
               {current.message}
             </Text>
           </View>
-          <View style={{ gap: 12, marginTop: 24 }}>
-            <Button
-              accessibilityLabel={current.confirmLabel}
-              destructive={current.destructive}
-              label={current.confirmLabel}
-              onPress={() => finish(true)}
-            />
-            <Button
-              accessibilityLabel={current.cancelLabel}
-              label={current.cancelLabel}
-              onPress={() => finish(false)}
-              secondary
+          <View style={{ marginTop: 24 }}>
+            <ActionButtonPair
+              primary={{
+                label: current.confirmLabel,
+                accessibilityLabel: current.confirmLabel,
+                destructive: current.destructive,
+                onPress: () => finish(true),
+              }}
+              secondary={{
+                label: current.cancelLabel,
+                accessibilityLabel: current.cancelLabel,
+                onPress: () => finish(false),
+              }}
             />
           </View>
         </Pressable>

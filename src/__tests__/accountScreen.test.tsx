@@ -80,8 +80,13 @@ describe("aba Conta reorganizada", () => {
     expect(mockSetThemePreference).toHaveBeenCalledWith("system");
   });
 
-  it("exportação em linhas compactas com contagem, tocáveis", async () => {
+  it("exportação vem recolhida e expande pelo título", async () => {
     await render(<AccountScreen />);
+    // Padrão oculto: título visível, opções escondidas.
+    expect(screen.queryByLabelText("Exportar produtos, 1 registro")).toBeNull();
+    await fireEvent.press(
+      screen.getByLabelText("Exportar dados da loja. Toque para exibir as opções."),
+    );
     expect(screen.getByText(/1 registro/)).toBeTruthy();
     expect(screen.getByText(/2 registros/)).toBeTruthy();
     fireEvent.press(screen.getByLabelText("Exportar produtos, 1 registro"));

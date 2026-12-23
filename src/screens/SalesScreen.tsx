@@ -1,8 +1,20 @@
 import { useMemo, useRef, useState } from "react";
-import { FlatList, Pressable, RefreshControl, Text, TextInput, View } from "react-native";
-import { ChevronRight, Search } from "lucide-react-native";
+import { FlatList, Pressable, Text, View } from "react-native";
+import { ChevronRight } from "lucide-react-native";
 
-import { Button, EmptyState, Screen, Title, money, normalizeSearch } from "../components/UI";
+import {
+  BottomActionBar,
+  Button,
+  EmptyState,
+  ListCountLabel,
+  Screen,
+  SearchField,
+  Title,
+  money,
+  normalizeSearch,
+  useCloseOnBlur,
+  useListRefreshControl,
+} from "../components/UI";
 import { formatDateBR } from "../components/DateField";
 import { SalesSkeleton } from "../components/ScreenSkeletons";
 import { SaleDetailModal } from "../components/DetailModals";
@@ -101,7 +113,12 @@ function SaleHistoryRow({
  */
 export function SalesScreen({
   navigation,
-}: Readonly<{ navigation?: { navigate: (name: string) => void } }>) {
+}: Readonly<{
+  navigation?: {
+    navigate: (name: string) => void;
+    addListener: (event: "blur", callback: () => void) => () => void;
+  };
+}>) {
   const {
     products,
     sales,
@@ -110,11 +127,8 @@ export function SalesScreen({
     deleteSale,
     registerSalePayment,
     isDark,
-    isRefreshing,
-    refreshCurrentStore,
     isStoreDataReady,
   } = useApp();
-  const colors = getThemeColors(isDark);
   const [query, setQuery] = useState("");
   const [detailSaleId, setDetailSaleId] = useState<string>();
   const [formOpen, setFormOpen] = useState(false);
@@ -150,14 +164,13 @@ export function SalesScreen({
     );
   }, [sales, products, customers, query]);
   const historyList = useIncrementalList(filteredSales, `${query}|${listResetSignal}`);
-
-  const refresh = async () => {
-    try {
-      await refreshCurrentStore();
-    } catch (error) {
-      notifyError(error instanceof Error ? error.message : "Não foi possível atualizar as vendas.");
-    }
-  };
+  // Trocar de aba fecha formulário/detalhe: ao voltar, aparece a lista.
+  useCloseOnBlur(navigation, () => {
+    setFormOpen(false);
+    setEditingSale(null);
+    setDetailSaleId(undefined);
+  });
+  const refreshControl = useListRefreshControl("Não foi possível atualizar as vendas.");
 
   const openNewSale = () => {
     if (products.length === 0) {
@@ -206,6 +219,25 @@ export function SalesScreen({
 
   return (
     <Screen>
+      {/* Cabeçalho fixo: título e busca não rolam; só a lista rola. */}
+      <Title
+        subtitle={sales.length === 1 ? "1 venda registrada" : `${sales.length} vendas registradas`}
+      >
+        Vendas
+      </Title>
+      {sales.length > 0 ? (
+        <SearchField
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Buscar por produto, cliente, pagamento..."
+          accessibilityLabel="Buscar vendas"
+        />
+      ) : null}
+      <ListCountLabel
+        visibleCount={historyList.visibleCount}
+        totalCount={historyList.totalCount}
+        itemLabel="vendas"
+      />
       <FlatList
         ref={listRef}
         // flex: 1: a lista rola no espaço restante e o botão fixo
@@ -229,55 +261,7 @@ export function SalesScreen({
         nestedScrollEnabled
         removeClippedSubviews={false}
         contentContainerStyle={{ paddingBottom: 24 }}
-        refreshControl={
-          <RefreshControl
-            refreshing={isRefreshing}
-            onRefresh={refresh}
-            tintColor={colors.primaryText}
-            colors={[colors.primary]}
-          />
-        }
-        ListHeaderComponent={
-          <>
-            <Title
-              subtitle={
-                sales.length === 1 ? "1 venda registrada" : `${sales.length} vendas registradas`
-              }
-            >
-              Vendas
-            </Title>
-            {sales.length > 0 ? (
-              <View
-                className="mb-4 min-h-[56px] flex-row items-center rounded-3xl border px-4"
-                style={{ backgroundColor: colors.surface, borderColor: colors.inputBorder }}
-              >
-                <Search color={colors.muted} size={20} />
-                <TextInput
-                  value={query}
-                  onChangeText={setQuery}
-                  placeholder="Buscar por produto, cliente, pagamento..."
-                  placeholderTextColor={colors.placeholder}
-                  accessibilityLabel="Buscar vendas"
-                  returnKeyType="search"
-                  className="min-h-[56px] flex-1 px-3 py-3 text-base"
-                  style={{ color: colors.text }}
-                />
-                {query ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Limpar busca"
-                    onPress={() => setQuery("")}
-                    className="min-h-[44px] justify-center px-2"
-                  >
-                    <Text className="text-base font-semibold" style={{ color: colors.primaryText }}>
-                      Limpar
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : null}
-          </>
-        }
+        refreshControl={refreshControl}
         ListEmptyComponent={
           sales.length === 0 ? (
             <EmptyState
@@ -311,13 +295,10 @@ export function SalesScreen({
         }
       />
 
-      {/* Ação fixa inferior, no fluxo acima da tab bar. */}
-      <View
-        className="-mx-5 border-t px-5 pb-4 pt-3"
-        style={{ backgroundColor: colors.surface, borderColor: colors.border }}
-      >
+      {/* Ação primária fixa inferior, padrão das telas de lista. */}
+      <BottomActionBar>
         <Button label="Registrar nova venda" onPress={openNewSale} />
-      </View>
+      </BottomActionBar>
 
       <SaleDetailModal
         sale={detailSale}

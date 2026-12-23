@@ -1,8 +1,23 @@
 import { useMemo, useState } from "react";
-import { Pressable, Text, TextInput, View } from "react-native";
-import { ChevronRight, MessageCircle, Search, TriangleAlert } from "lucide-react-native";
+import { FlatList, Pressable, ScrollView, Text, View } from "react-native";
+import { ChevronRight, MessageCircle, TriangleAlert } from "lucide-react-native";
 
-import { Button, Card, EmptyState, Field, Screen, Title, money } from "../components/UI";
+import {
+  ActionButtonPair,
+  BottomActionBar,
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  ListCountLabel,
+  Screen,
+  SearchField,
+  Title,
+  money,
+  useCloseOnBlur,
+  useListRefreshControl,
+  type BlurNavigation,
+} from "../components/UI";
 import { CustomerDetailModal } from "../components/DetailModals";
 import { ListSkeleton } from "../components/Skeleton";
 import { ListPaginationFooter } from "../components/ListPaginationFooter";
@@ -21,7 +36,7 @@ function statsText(stats: ReturnType<typeof customerStats>): string {
   return `${stats.purchaseCount} ${purchases} · ${money(stats.totalPurchased)} no total${top}`;
 }
 
-export function CustomersScreen() {
+export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavigation }>) {
   const {
     customers,
     sales,
@@ -33,7 +48,6 @@ export function CustomersScreen() {
     isStoreDataReady,
   } = useApp();
   const colors = getThemeColors(isDark);
-  const [scrollToTopSignal, setScrollToTopSignal] = useState(0);
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string>();
   const [name, setName] = useState("");
@@ -49,6 +63,7 @@ export function CustomersScreen() {
   );
 
   const customerList = useIncrementalList(filteredCustomers, query);
+  const refreshControl = useListRefreshControl("Não foi possível atualizar os clientes.");
 
   const reset = () => {
     setName("");
@@ -59,10 +74,15 @@ export function CustomersScreen() {
     setOpen(false);
   };
 
+  // Trocar de aba fecha o formulário: ao voltar, aparece a lista.
+  useCloseOnBlur(navigation, () => {
+    reset();
+    setDetailCustomerId(undefined);
+  });
+
   const startNew = () => {
     reset();
     setOpen(true);
-    setScrollToTopSignal((signal) => signal + 1);
   };
 
   const edit = (customer: Customer) => {
@@ -72,7 +92,6 @@ export function CustomersScreen() {
     setNotes(customer.notes ?? "");
     setNameError(undefined);
     setOpen(true);
-    setScrollToTopSignal((signal) => signal + 1);
   };
 
   const save = async () => {
@@ -127,104 +146,87 @@ export function CustomersScreen() {
     );
   }
 
-  const renderCustomerList = () => {
-    if (customers.length === 0 && !open) {
-      return (
-        <View className="mt-5">
-          <EmptyState
-            title="Nenhum cliente ainda"
-            message="Cadastre clientes para vincular cada venda, acompanhar o histórico de compras e controlar o fiado."
-            actionLabel="Cadastrar primeiro cliente"
-            onAction={startNew}
-          />
-        </View>
-      );
-    }
-    if (filteredCustomers.length === 0) {
+  const renderCustomer = (customer: Customer) => {
+    const balance = customerBalance(sales, customer.id);
+    const stats = customerStats(sales, products, customer.id);
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Ver detalhes de ${customer.name}`}
+        android_ripple={{ color: colors.selectedSurface }}
+        onPress={() => setDetailCustomerId(customer.id)}
+        style={{ borderRadius: 16 }}
+      >
+        <Card className="mb-4">
+          <View className="flex-row items-start justify-between gap-3">
+            <View className="flex-1">
+              <Text className="text-lg font-bold" style={{ color: colors.text }}>
+                {customer.name}
+              </Text>
+              {customer.phone ? (
+                <View className="mt-1 flex-row items-center gap-1">
+                  <MessageCircle color={colors.muted} size={15} />
+                  <Text className="text-base" style={{ color: colors.muted }}>
+                    {formatPhoneInput(customer.phone)}
+                  </Text>
+                </View>
+              ) : null}
+              {customer.notes ? (
+                <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
+                  {customer.notes}
+                </Text>
+              ) : null}
+              <Text className="mt-2 text-sm" style={{ color: colors.muted }}>
+                {statsText(stats)}
+              </Text>
+            </View>
+            {balance > 0 ? (
+              <View className="items-end">
+                <View className="flex-row items-center gap-1">
+                  <TriangleAlert color={colors.warning} size={16} />
+                  <Text className="text-sm font-semibold" style={{ color: colors.warning }}>
+                    A receber
+                  </Text>
+                </View>
+                <Text className="mt-1 text-lg font-bold" style={{ color: colors.warning }}>
+                  {money(balance)}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+          <View className="mt-2 flex-row items-center gap-1">
+            <Text className="text-base font-semibold" style={{ color: colors.primaryText }}>
+              Ver detalhes
+            </Text>
+            <ChevronRight color={colors.primaryText} size={18} />
+          </View>
+        </Card>
+      </Pressable>
+    );
+  };
+
+  const renderEmptyList = () => {
+    if (customers.length === 0) {
       return (
         <EmptyState
-          title="Nada encontrado"
-          message="Nenhum cliente combina com a busca. Confira o nome ou telefone, ou limpe a busca."
-          actionLabel="Limpar busca"
-          onAction={() => setQuery("")}
+          title="Nenhum cliente ainda"
+          message="Cadastre clientes pelo botão abaixo para vincular cada venda, acompanhar o histórico de compras e controlar o fiado."
         />
       );
     }
     return (
-      <>
-        {customerList.visibleItems.map((customer) => {
-          const balance = customerBalance(sales, customer.id);
-          const stats = customerStats(sales, products, customer.id);
-          return (
-            <Pressable
-              key={customer.id}
-              accessibilityRole="button"
-              accessibilityLabel={`Ver detalhes de ${customer.name}`}
-              android_ripple={{ color: colors.selectedSurface }}
-              onPress={() => setDetailCustomerId(customer.id)}
-              style={{ borderRadius: 16 }}
-            >
-              <Card className="mb-4">
-                <View className="flex-row items-start justify-between gap-3">
-                  <View className="flex-1">
-                    <Text className="text-lg font-bold" style={{ color: colors.text }}>
-                      {customer.name}
-                    </Text>
-                    {customer.phone ? (
-                      <View className="mt-1 flex-row items-center gap-1">
-                        <MessageCircle color={colors.muted} size={15} />
-                        <Text className="text-base" style={{ color: colors.muted }}>
-                          {formatPhoneInput(customer.phone)}
-                        </Text>
-                      </View>
-                    ) : null}
-                    {customer.notes ? (
-                      <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
-                        {customer.notes}
-                      </Text>
-                    ) : null}
-                    <Text className="mt-2 text-sm" style={{ color: colors.muted }}>
-                      {statsText(stats)}
-                    </Text>
-                  </View>
-                  {balance > 0 ? (
-                    <View className="items-end">
-                      <View className="flex-row items-center gap-1">
-                        <TriangleAlert color={colors.warning} size={16} />
-                        <Text className="text-sm font-semibold" style={{ color: colors.warning }}>
-                          A receber
-                        </Text>
-                      </View>
-                      <Text className="mt-1 text-lg font-bold" style={{ color: colors.warning }}>
-                        {money(balance)}
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-                <View className="mt-2 flex-row items-center gap-1">
-                  <Text className="text-base font-semibold" style={{ color: colors.primaryText }}>
-                    Ver detalhes
-                  </Text>
-                  <ChevronRight color={colors.primaryText} size={18} />
-                </View>
-              </Card>
-            </Pressable>
-          );
-        })}
-        <ListPaginationFooter
-          visibleCount={customerList.visibleCount}
-          totalCount={customerList.totalCount}
-          hasMore={customerList.hasMore}
-          isDark={isDark}
-          onLoadMore={customerList.loadMore}
-          itemLabel="clientes"
-        />
-      </>
+      <EmptyState
+        title="Nada encontrado"
+        message="Nenhum cliente combina com a busca. Confira o nome ou telefone, ou limpe a busca."
+        actionLabel="Limpar busca"
+        onAction={() => setQuery("")}
+      />
     );
   };
 
   return (
-    <Screen scroll scrollToTopSignal={scrollToTopSignal} onNearEnd={customerList.loadMore}>
+    <Screen>
+      {/* Cabeçalho fixo: título e busca não rolam; só a lista rola. */}
       <Title
         subtitle={
           customers.length === 1
@@ -236,84 +238,112 @@ export function CustomersScreen() {
       </Title>
 
       {open ? (
-        <Card className="mb-5">
-          <Text
-            accessibilityRole="header"
-            className="mb-4 text-xl font-bold"
-            style={{ color: colors.text }}
-          >
-            {editingId ? "Editar cliente" : "Novo cliente"}
-          </Text>
-          <Field
-            label="Nome do cliente"
-            value={name}
-            onChangeText={(value) => {
-              setName(value);
-              setNameError(undefined);
-            }}
-            placeholder="Ex.: Maria Silva"
-            required
-            error={nameError}
-            autoCapitalize="words"
-            autoComplete="name"
-          />
-          <Field
-            label="Telefone / WhatsApp"
-            value={phone}
-            onChangeText={(value) => setPhone(formatPhoneInput(value))}
-            keyboardType="numeric"
-            placeholder="Ex.: (11) 98765-4321"
-            helperText="Opcional, para cobrar o fiado pelo WhatsApp"
-          />
-          <Field
-            label="Observações"
-            value={notes}
-            onChangeText={setNotes}
-            placeholder="Ex.: paga sempre no dia 5"
-            helperText="Opcional"
-            autoCapitalize="sentences"
-          />
-          <View className="gap-3">
-            <Button label={editingId ? "Salvar edição" : "Salvar cliente"} onPress={save} />
-            <Button label="Cancelar" onPress={reset} secondary />
-          </View>
-        </Card>
-      ) : (
-        <Button label="+ Novo cliente" onPress={startNew} />
-      )}
-
-      {customers.length > 0 && (
-        <View
-          className="mb-4 mt-5 min-h-[56px] flex-row items-center rounded-3xl border px-4"
-          style={{ backgroundColor: colors.surface, borderColor: colors.inputBorder }}
+        /* Formulário em modo foco: rola no espaço da lista e a barra
+           inferior vira Salvar/Cancelar, sempre alcançável. */
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{ paddingBottom: 24 }}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          automaticallyAdjustKeyboardInsets
         >
-          <Search color={colors.muted} size={20} />
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Buscar por nome ou telefone..."
-            placeholderTextColor={colors.placeholder}
-            accessibilityLabel="Buscar clientes"
-            returnKeyType="search"
-            className="min-h-[56px] flex-1 px-3 py-3 text-base"
-            style={{ color: colors.text }}
-          />
-          {query ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Limpar busca"
-              onPress={() => setQuery("")}
-              className="min-h-[44px] justify-center px-2"
+          <Card className="mb-5">
+            <Text
+              accessibilityRole="header"
+              className="mb-4 text-xl font-bold"
+              style={{ color: colors.text }}
             >
-              <Text className="text-base font-semibold" style={{ color: colors.primaryText }}>
-                Limpar
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
+              {editingId ? "Editar cliente" : "Novo cliente"}
+            </Text>
+            <Field
+              label="Nome do cliente"
+              value={name}
+              onChangeText={(value) => {
+                setName(value);
+                setNameError(undefined);
+              }}
+              placeholder="Ex.: Maria Silva"
+              required
+              error={nameError}
+              autoCapitalize="words"
+              autoComplete="name"
+            />
+            <Field
+              label="Telefone / WhatsApp"
+              value={phone}
+              onChangeText={(value) => setPhone(formatPhoneInput(value))}
+              keyboardType="numeric"
+              placeholder="Ex.: (11) 98765-4321"
+              helperText="Opcional, para cobrar o fiado pelo WhatsApp"
+            />
+            <Field
+              label="Observações"
+              value={notes}
+              onChangeText={setNotes}
+              placeholder="Ex.: paga sempre no dia 5"
+              helperText="Opcional"
+              autoCapitalize="sentences"
+            />
+          </Card>
+        </ScrollView>
+      ) : (
+        <>
+          {customers.length > 0 && (
+            <SearchField
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Buscar por nome ou telefone..."
+              accessibilityLabel="Buscar clientes"
+            />
+          )}
+          <ListCountLabel
+            visibleCount={customerList.visibleCount}
+            totalCount={customerList.totalCount}
+            itemLabel="clientes"
+          />
+          <FlatList
+            style={{ flex: 1 }}
+            data={customerList.visibleItems}
+            keyExtractor={(item) => item.id}
+            renderItem={({ item }) => renderCustomer(item)}
+            onEndReached={customerList.loadMore}
+            onEndReachedThreshold={0.4}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            nestedScrollEnabled
+            removeClippedSubviews={false}
+            contentContainerStyle={{ paddingBottom: 24 }}
+            refreshControl={refreshControl}
+            ListEmptyComponent={renderEmptyList()}
+            ListFooterComponent={
+              <ListPaginationFooter
+                visibleCount={customerList.visibleCount}
+                totalCount={customerList.totalCount}
+                hasMore={customerList.hasMore}
+                isDark={isDark}
+                onLoadMore={customerList.loadMore}
+                itemLabel="clientes"
+              />
+            }
+          />
+        </>
       )}
 
-      {renderCustomerList()}
+      {/* Ação primária fixa inferior, padrão das telas de lista. */}
+      <BottomActionBar>
+        {open ? (
+          <ActionButtonPair
+            primary={{
+              label: editingId ? "Salvar edição" : "Salvar",
+              accessibilityLabel: editingId ? "Salvar edição" : "Salvar cliente",
+              onPress: save,
+            }}
+            secondary={{ label: "Cancelar", onPress: reset }}
+          />
+        ) : (
+          <Button label="Novo cliente" onPress={startNew} />
+        )}
+      </BottomActionBar>
 
       <CustomerDetailModal
         customer={customers.find((customer) => customer.id === detailCustomerId) ?? null}

@@ -18,7 +18,7 @@ import {
 } from "../lib/calendar";
 import { getThemeColors, type ThemeColors } from "../theme";
 import { useApp } from "../store/AppStore";
-import { Button } from "./Button";
+import { ActionButtonPair } from "./Button";
 import { ToastViewport } from "./Toast";
 
 /** Data no padrão brasileiro: dd/MM/yyyy. */
@@ -300,18 +300,15 @@ function CalendarSheet(props: Readonly<CalendarSheetProps>) {
               ))}
             </View>
           ))}
-          <View className="mt-4 flex-row gap-3">
-            <View className="flex-1">
-              <Button
-                label="Hoje"
-                secondary
-                disabled={todayDisabled}
-                onPress={() => props.onSelect(today)}
-              />
-            </View>
-            <View className="flex-1">
-              <Button label="Cancelar" secondary onPress={props.onClose} />
-            </View>
+          <View className="mt-4">
+            <ActionButtonPair
+              primary={{
+                label: "Hoje",
+                disabled: todayDisabled,
+                onPress: () => props.onSelect(today),
+              }}
+              secondary={{ label: "Cancelar", onPress: props.onClose }}
+            />
           </View>
         </View>
       </View>

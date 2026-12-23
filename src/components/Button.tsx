@@ -1,4 +1,4 @@
-import { ActivityIndicator, Pressable, Text } from "react-native";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
 
 import { getThemeColors } from "../theme";
 import { useApp } from "../store/AppStore";
@@ -37,9 +37,12 @@ export function Button({
     textColor = colors.onDanger;
   }
   if (secondary) {
+    // Secundário destrutivo (ex.: Excluir ao lado de Editar): contorno
+    // e texto na cor de perigo sobre a superfície, sem o fundo cheio
+    // que competiria com a ação primária ao lado.
     backgroundColor = colors.surface;
-    borderColor = colors.primaryText;
-    textColor = colors.primaryText;
+    borderColor = destructive ? colors.danger : colors.primaryText;
+    textColor = destructive ? colors.danger : colors.primaryText;
   }
   if (isDisabled && !loading) {
     backgroundColor = colors.disabledBackground;
@@ -55,13 +58,67 @@ export function Button({
       disabled={isDisabled}
       onPress={onPress}
       android_ripple={{ color: colors.selectedSurface }}
-      className="min-h-[52px] flex-row items-center justify-center gap-2 rounded-full px-6 py-3"
+      className="min-h-[52px] flex-row items-center justify-center gap-2 rounded-full px-4 py-3"
       style={{ backgroundColor, borderColor, borderWidth: secondary ? 2 : 1 }}
     >
       {loading && <ActivityIndicator color={textColor} size="small" />}
-      <Text className="shrink text-center text-base font-bold" style={{ color: textColor }}>
+      <Text
+        className="shrink text-center text-base font-bold"
+        style={{ color: textColor }}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.8}
+      >
         {label}
       </Text>
     </Pressable>
+  );
+}
+
+type PairAction = {
+  label: string;
+  accessibilityLabel?: string;
+  onPress: () => void;
+  destructive?: boolean;
+  disabled?: boolean;
+  loading?: boolean;
+};
+
+/**
+ * Par de ações de confirmação, padrão único do app (2026-12-23):
+ * sempre lado a lado — primária à esquerda, um pouco mais larga, e
+ * secundária (Cancelar/Voltar/Excluir) à direita — nunca empilhados,
+ * ganhando altura de tela em formulários, modais e confirmações.
+ * Rótulo visível curto quando o completo não cabe lado a lado; o nome
+ * completo vai no accessibilityLabel.
+ */
+export function ActionButtonPair({
+  primary,
+  secondary,
+}: Readonly<{ primary: PairAction; secondary: PairAction }>) {
+  return (
+    <View className="flex-row gap-3">
+      <View style={{ flex: 1.3 }}>
+        <Button
+          label={primary.label}
+          accessibilityLabel={primary.accessibilityLabel}
+          onPress={primary.onPress}
+          destructive={primary.destructive}
+          disabled={primary.disabled}
+          loading={primary.loading}
+        />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Button
+          label={secondary.label}
+          accessibilityLabel={secondary.accessibilityLabel}
+          onPress={secondary.onPress}
+          destructive={secondary.destructive}
+          disabled={secondary.disabled}
+          loading={secondary.loading}
+          secondary
+        />
+      </View>
+    </View>
   );
 }
