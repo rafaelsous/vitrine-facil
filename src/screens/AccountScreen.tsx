@@ -1,20 +1,124 @@
 import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
-import { Check } from "lucide-react-native";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import {
+  Check,
+  Contrast,
+  Download,
+  Moon,
+  Package,
+  Receipt,
+  Sun,
+  Users,
+  Wallet,
+  type LucideIcon,
+} from "lucide-react-native";
 
-import { ActionLink, Button, Card, Chip, EmptyState, Field, Screen, Title } from "../components/UI";
+import { ActionLink, Button, Card, EmptyState, Field, Screen, Title } from "../components/UI";
 import { StoreLogoPicker } from "../components/StoreLogoPicker";
 
 import { useApp } from "../store/AppStore";
 import { errorMessage, notifyError, notifySuccess } from "../lib/toast";
+import {
+  customersCsv,
+  exportFileName,
+  financeCsv,
+  productsCsv,
+  salesCsv,
+  type ExportKind,
+} from "../lib/exportCsv";
+import { shareCsvFile } from "../lib/shareExport";
 import { confirmAction } from "../lib/confirm";
-import { getThemeColors } from "../theme";
+import {
+  nextThemePreference,
+  THEME_PREFERENCE_LABEL,
+  type ThemePreference,
+} from "../lib/themePreference";
+import { getThemeColors, type ThemeColors } from "../theme";
+
+const THEME_ICON: Record<ThemePreference, LucideIcon> = {
+  system: Contrast,
+  light: Sun,
+  dark: Moon,
+};
+
+/** Título de seção da aba Conta (Conta, Aparência, Lojas...). */
+function SectionTitle({ children, colors }: Readonly<{ children: string; colors: ThemeColors }>) {
+  return (
+    <Text
+      accessibilityRole="header"
+      className="mb-3 mt-6 text-xl font-bold"
+      style={{ color: colors.text }}
+    >
+      {children}
+    </Text>
+  );
+}
+
+/** Linha tocável compacta: ícone em círculo, rótulo, detalhe e ação. */
+function SettingRow({
+  icon: Icon,
+  label,
+  detail,
+  accessibilityLabel,
+  onPress,
+  disabled = false,
+  busy = false,
+  last = false,
+  colors,
+}: Readonly<{
+  icon: LucideIcon;
+  label: string;
+  detail: string;
+  accessibilityLabel: string;
+  onPress: () => void;
+  disabled?: boolean;
+  busy?: boolean;
+  last?: boolean;
+  colors: ThemeColors;
+}>) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ disabled: disabled || busy, busy }}
+      disabled={disabled || busy}
+      onPress={onPress}
+      android_ripple={{ color: colors.selectedSurface }}
+      className="min-h-[64px] flex-row items-center gap-3 py-3"
+      style={last ? undefined : { borderBottomColor: colors.border, borderBottomWidth: 1 }}
+    >
+      <View
+        className="h-11 w-11 items-center justify-center rounded-full"
+        style={{ backgroundColor: colors.selectedSurface }}
+      >
+        <Icon color={colors.primaryText} size={22} />
+      </View>
+      <View className="flex-1">
+        <Text className="text-base font-semibold" style={{ color: colors.text }}>
+          {label}
+        </Text>
+        <Text className="mt-0.5 text-sm" style={{ color: colors.muted }}>
+          {detail}
+        </Text>
+      </View>
+      {busy ? (
+        <ActivityIndicator color={colors.primaryText} size="small" />
+      ) : (
+        <Download color={colors.muted} size={20} />
+      )}
+    </Pressable>
+  );
+}
 
 export function AccountScreen() {
   const {
     currentUser,
     currentStore,
     stores,
+    products,
+    sales,
+    entries,
+    customers,
     addStore,
     updateStoreName,
     updateStoreLogo,
@@ -31,6 +135,28 @@ export function AccountScreen() {
   const [editingStoreId, setEditingStoreId] = useState<string>();
   const [logoUri, setLogoUri] = useState<string>();
   const [nameError, setNameError] = useState<string>();
+  const [exporting, setExporting] = useState<ExportKind | null>(null);
+
+  // Um arquivo por tipo: a folha do sistema compartilha um arquivo por
+  // vez, e CSV separado abre direto em planilha sem misturar assuntos.
+  // Só a loja ativa entra (products/sales/entries/customers já são dela).
+  const exportData = async (kind: ExportKind) => {
+    if (!currentStore || exporting) return;
+    const content = {
+      produtos: () => productsCsv(products),
+      clientes: () => customersCsv(customers, sales),
+      vendas: () => salesCsv(sales, products, customers),
+      financeiro: () => financeCsv(entries),
+    }[kind]();
+    setExporting(kind);
+    try {
+      await shareCsvFile(exportFileName(kind, currentStore.name), content);
+    } catch (error) {
+      notifyError(errorMessage(error, "Não foi possível exportar os dados."));
+    } finally {
+      setExporting(null);
+    }
+  };
 
   const scrollToForm = () => setScrollToTopSignal((signal) => signal + 1);
 
@@ -102,11 +228,27 @@ export function AccountScreen() {
     );
   };
 
+  const ThemeIcon = THEME_ICON[themePreference];
+  const nextTheme = nextThemePreference(themePreference);
+
+  const exportRows: {
+    kind: ExportKind;
+    icon: LucideIcon;
+    label: string;
+    count: number;
+  }[] = [
+    { kind: "produtos", icon: Package, label: "Produtos", count: products.length },
+    { kind: "clientes", icon: Users, label: "Clientes", count: customers.length },
+    { kind: "vendas", icon: Receipt, label: "Vendas", count: sales.length },
+    { kind: "financeiro", icon: Wallet, label: "Financeiro", count: entries.length },
+  ];
+
   return (
     <Screen scroll scrollToTopSignal={scrollToTopSignal}>
       <Title subtitle={currentUser?.email}>Conta e lojas</Title>
 
-      <Card className="mb-5">
+      <SectionTitle colors={colors}>Conta</SectionTitle>
+      <Card>
         <Text className="text-base" style={{ color: colors.muted }}>
           Usuário ativo
         </Text>
@@ -116,33 +258,39 @@ export function AccountScreen() {
         <Text numberOfLines={1} className="mt-1 text-base" style={{ color: colors.muted }}>
           {currentUser?.email}
         </Text>
-        <Text className="mt-4 text-base font-semibold" style={{ color: colors.text }}>
-          Tema do aplicativo
-        </Text>
-        <Text className="mt-1 text-base" style={{ color: colors.muted }}>
-          No automático, o tema acompanha o do dispositivo. Você pode fixar claro ou escuro aqui.
-        </Text>
-        <View className="mt-3 flex-row flex-wrap gap-y-2">
-          <Chip
-            label="Automático"
-            selected={themePreference === "system"}
-            onPress={() => setThemePreference("system")}
-          />
-          <Chip
-            label="Claro"
-            selected={themePreference === "light"}
-            onPress={() => setThemePreference("light")}
-          />
-          <Chip
-            label="Escuro"
-            selected={themePreference === "dark"}
-            onPress={() => setThemePreference("dark")}
-          />
-        </View>
       </Card>
 
+      <SectionTitle colors={colors}>Aparência</SectionTitle>
+      <Card>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Tema atual: ${THEME_PREFERENCE_LABEL[themePreference]}. Toque para mudar para ${THEME_PREFERENCE_LABEL[nextTheme].toLowerCase()}.`}
+          onPress={() => setThemePreference(nextTheme)}
+          android_ripple={{ color: colors.selectedSurface }}
+          className="min-h-[64px] flex-row items-center gap-3"
+        >
+          <View
+            className="h-11 w-11 items-center justify-center rounded-full"
+            style={{ backgroundColor: colors.selectedSurface }}
+          >
+            <ThemeIcon color={colors.primaryText} size={22} />
+          </View>
+          <View className="flex-1">
+            <Text className="text-base font-semibold" style={{ color: colors.text }}>
+              Tema: {THEME_PREFERENCE_LABEL[themePreference]}
+            </Text>
+            <Text className="mt-0.5 text-sm" style={{ color: colors.muted }}>
+              {themePreference === "system"
+                ? "Acompanha o tema do dispositivo. Toque para alternar."
+                : "Toque para alternar entre claro, escuro e automático."}
+            </Text>
+          </View>
+        </Pressable>
+      </Card>
+
+      <SectionTitle colors={colors}>Lojas vinculadas</SectionTitle>
       {open && (
-        <Card className="mb-5">
+        <Card className="mb-3">
           <Text
             accessibilityRole="header"
             className="mb-4 text-xl font-bold"
@@ -181,14 +329,6 @@ export function AccountScreen() {
           </View>
         </Card>
       )}
-
-      <Text
-        accessibilityRole="header"
-        className="mb-3 text-xl font-bold"
-        style={{ color: colors.text }}
-      >
-        Lojas vinculadas
-      </Text>
       {stores.length === 0 ? (
         <EmptyState
           title="Nenhuma loja vinculada"
@@ -247,12 +387,40 @@ export function AccountScreen() {
           );
         })
       )}
-
       {!open && stores.length > 0 && (
         <Button label="+ Cadastrar outra loja" onPress={startNewStore} secondary />
       )}
-      <View className="mt-6">
-        <Button label="Sair deste usuário" onPress={confirmLogout} secondary />
+
+      {currentStore ? (
+        <>
+          <SectionTitle colors={colors}>Exportar dados da loja</SectionTitle>
+          <Card>
+            <Text className="text-base" style={{ color: colors.muted }}>
+              Planilha CSV da loja ativa ({currentStore.name}) para enviar por WhatsApp, e-mail ou
+              salvar onde quiser. As fotos dos produtos não vão no arquivo.
+            </Text>
+            <View className="mt-2">
+              {exportRows.map((row, index) => (
+                <SettingRow
+                  key={row.kind}
+                  icon={row.icon}
+                  label={row.label}
+                  detail={`${row.count} ${row.count === 1 ? "registro" : "registros"} · CSV`}
+                  accessibilityLabel={`Exportar ${row.label.toLowerCase()}, ${row.count} ${row.count === 1 ? "registro" : "registros"}`}
+                  busy={exporting === row.kind}
+                  disabled={exporting !== null && exporting !== row.kind}
+                  last={index === exportRows.length - 1}
+                  onPress={() => void exportData(row.kind)}
+                  colors={colors}
+                />
+              ))}
+            </View>
+          </Card>
+        </>
+      ) : null}
+
+      <View className="mb-2 mt-8">
+        <Button label="Sair deste usuário" onPress={confirmLogout} destructive />
       </View>
     </Screen>
   );

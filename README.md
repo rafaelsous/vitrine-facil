@@ -14,7 +14,7 @@ validada com uma loja real como caso-piloto.
 
 - **Conta e lojas**: cadastro e login com e-mail e senha, recuperação de
   senha, múltiplas lojas vinculadas ao mesmo usuário, logo da loja
-  (opcional, com recorte quadrado) e tema dinâmico: por padrão acompanha o tema do dispositivo (claro/escuro, reagindo à troca no sistema), e na aba Conta dá para fixar claro, escuro ou voltar ao automático.
+  (opcional, com recorte quadrado) e tema dinâmico: por padrão acompanha o tema do dispositivo (claro/escuro, reagindo à troca no sistema), e na aba Conta, na seção Aparência, um botão único alterna entre claro, escuro e automático (ícone de sol, lua ou contraste, mostrando o estado atual). A aba Conta é organizada em seções: Conta, Aparência, Lojas vinculadas e Exportar dados da loja.
 - **Início**: saldo do mês (entradas − saídas), **card "Total a receber"**
   (soma dos fiados em aberto, com destaque dos vencidos; toque abre as
   Vendas), itens em estoque, produtos com estoque baixo e acesso rápido.
@@ -41,7 +41,10 @@ validada com uma loja real como caso-piloto.
   o envio direto com foto só funciona em APK gerado após `prebuild`; no
   Expo Go o app abre normalmente e o compartilhamento cai para a folha
   do sistema, só com o texto (o módulo nativo é carregado tardiamente,
-  nunca no import do topo, senão o Expo Go nem abre);
+  nunca no import do topo, senão o Expo Go nem abre; e a detecção é
+  antes de chamar — `executionEnvironment` + `TurboModuleRegistry.get`
+  em `src/lib/nativeShare.ts` — porque o `require` tardio sozinho
+  carrega o JS e quem lança o Invariant `RNShare` é a chamada nativa);
   busca sem diferenciar acentos, filtro por
   **Todos / Estoque baixo / Esgotados** (com contagem) e alertas de
   estoque baixo/esgotado.
@@ -82,13 +85,41 @@ validada com uma loja real como caso-piloto.
   detalhes da venda** (produto, cliente, tamanho, quantidade, preço
   unitário, pagamento, data/hora, total e, no fiado, vencimento, já pago,
   saldo e pagamentos, com a lista de itens da venda), onde ficam editar,
-  excluir e registrar pagamento.
+  excluir e registrar pagamento. Nos detalhes também fica
+  **Compartilhar recibo em PDF**: gera o recibo da venda (loja, data,
+  cliente, itens com tamanho/quantidade/preço, total, forma de
+  pagamento e, no fiado, vencimento, valor pago e saldo) com
+  `expo-print` e abre a folha de compartilhamento do sistema
+  (`expo-sharing`) para enviar por WhatsApp ou outro app; falha ao
+  gerar/compartilhar mostra o motivo em português na própria tela.
+  Nenhuma etapa trava em carregamento infinito: gerar o PDF/gravar o
+  CSV e abrir a folha têm timeout nomeando a etapa que demorou, e se
+  a promessa nativa do compartilhamento não assentar depois que o
+  usuário volta da folha, o botão é liberado mesmo assim. O PDF é
+  gerado em base64 e regravado no cache do projeto antes de
+  compartilhar: no Expo Go o arquivo do `expo-print` fica fora do
+  sandbox da experiência e o `expo-sharing` o recusa ("Not allowed
+  to read file under given URL"); o CSV já nasce no cache do
+  projeto. Se o `expo-sharing` rejeitar (ex.: compartilhamento
+  anterior travado no módulo nativo), a reserva é o
+  `react-native-share` no build instalado (o
+  `shareAsync` do Android só resolve ao fechar a folha e há relatos
+  de ele nunca assentar).
   Venda com pagamentos registrados não pode ser editada: tocar em
   "Editar venda" nesses casos mostra o motivo em vez de abrir o
   formulário, e erro ao salvar uma venda aparece em aviso na própria
   tela do formulário, que continua aberta para corrigir. Registrar uma
   venda baixa o estoque automaticamente. Vendas antigas sem cliente
   aparecem como "Sem cliente"; ao editá-las, é preciso selecionar um.
+- **Exportar dados**: na aba Conta, linhas compactas (ícone, nome e contagem de registros) para exportar **produtos,
+  clientes, vendas (uma linha por item) e financeiro** da loja ativa
+  em CSV (um arquivo por tipo, pela folha de compartilhamento do
+  sistema — WhatsApp, e-mail, Drive etc.). O formato abre direto no
+  Excel pt-BR: separador `;`, BOM UTF-8 para os acentos, valores como
+  número pt-BR (`1.234,56`, sem `R$`, para a planilha somar) e datas
+  dd/mm/aaaa. Só entram dados da loja ativa; as **fotos dos produtos
+  não vão no CSV**. É uma cópia para consulta/conferência — não é o
+  backup do banco (ver "Backup semanal do Supabase").
 - **Rede lenta/dados móveis**: o login e a abertura do app não esperam
   baixar todos os dados — o app entra com o cache local da loja
   (AsyncStorage, sem URLs de foto/logo) e atualiza em segundo plano; as
@@ -422,6 +453,18 @@ Prefira o instalador do Expo para manter as versões compatíveis com o SDK:
 npx expo install nome-do-pacote
 ```
 
+Antes de entregar ou aplicar um `package.json`/`package-lock.json` novo
+(ex.: extraindo um zip de alterações sobre o projeto), confira se as
+versões não rebaixam o que já está instalado:
+
+```bash
+npx expo install --check
+```
+
+Se ele apontar pacotes desatualizados, rode `npx expo install --fix`
+para alinhar tudo ao SDK vigente antes de commitar — um lockfile antigo
+extraído por cima rebaixa `expo` e dependências e quebra o projeto.
+
 Se o app passar a falhar ao iniciar depois de atualizar dependências
 (especialmente com o projeto dentro do OneDrive, que pode corromper links
 do `node_modules`), recrie as dependências a partir do lockfile:
@@ -617,7 +660,9 @@ usuário e a loja recém-criados.
   Library) cobrem formatação/validação de valores, formulário de produto,
   estoque baixo/esgotado, filtro financeiro por período, e-mail, toast,
   compartilhamento no WhatsApp, clientes/fiado, busca de clientes,
-  carrinho de venda com vários itens, calendário próprio e validações
+  carrinho de venda com vários itens, exportação CSV (escape de
+  separador/aspas/quebra de linha, BOM, valores e datas), recibo em
+  PDF (HTML e escape de textos do usuário, fiado parcial), calendário próprio e validações
   de data da venda/vencimento, id de requisição, seleção/câmera
   de fotos do produto e logo da loja (módulos do Expo mockados),
   componentes básicos e contraste dos temas claro e escuro; o CI

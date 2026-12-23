@@ -106,6 +106,7 @@ export function SalesScreen({
     products,
     sales,
     customers,
+    currentStore,
     deleteSale,
     registerSalePayment,
     isDark,
@@ -323,6 +324,7 @@ export function SalesScreen({
         product={products.find((item) => item.id === detailSale?.productId)}
         products={products}
         customer={customers.find((item) => item.id === detailSale?.customerId)}
+        storeName={currentStore?.name}
         onRegisterPayment={registerSalePayment}
         isDark={isDark}
         onClose={() => setDetailSaleId(undefined)}

@@ -12,6 +12,7 @@ import {
 
 import { supabase } from "../lib/supabase";
 import { createRequestId } from "../lib/id";
+import type { ThemePreference } from "../lib/themePreference";
 import { uploadStoreLogo } from "../lib/storeLogo";
 import type { ProductPhoto } from "../lib/photos";
 import * as FileSystem from "expo-file-system/legacy";
@@ -249,7 +250,7 @@ function getOperationErrorMessage(error: unknown, operation: string) {
   }
   return `Não foi possível ${operation}. Tente novamente.`;
 }
-export type ThemePreference = "system" | "light" | "dark";
+export type { ThemePreference };
 
 type AppContextValue = {
   isReady: boolean;

@@ -3,8 +3,9 @@ import { KeyboardAvoidingView, Modal, Platform, Share, Text, TextInput, View } f
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as FileSystem from "expo-file-system/legacy";
 
+import { isNativeShareMissing, loadNativeShare } from "../lib/nativeShare";
 import { buildProductShareMessage, isShareCancelled } from "../lib/shareProduct";
-import { errorMessage, notifyError, notifyWarning } from "../lib/toast";
+import { notifyError, notifyWarning } from "../lib/toast";
 import type { Product } from "../store/AppStore";
 import { getThemeColors } from "../theme";
 import { Button } from "./Button";
@@ -37,47 +38,54 @@ export function ShareProductModal({ product, isDark, onClose }: Readonly<Props>)
     return result.uri;
   }
 
+  /** Reserva do Expo Go: só o texto, pela folha do sistema. */
+  async function sendViaSystem(text: string) {
+    const result = await Share.share({ message: text });
+    if (result.action === Share.dismissedAction) return; // cancelou: sem aviso
+    notifyWarning(
+      "No Expo Go o envio direto ao WhatsApp com foto não está disponível; o texto foi compartilhado pela folha do sistema. No APK instalado, a foto vai anexada.",
+    );
+    onClose();
+  }
+
   async function send() {
     const text = message.trim();
     if (!text || sharing) return;
     setSharing(true);
     try {
-      // react-native-share é módulo nativo: não existe no Expo Go e o
-      // import no topo derrubava o app inteiro na abertura (erro
-      // 'RNShare' could not be found). Por isso o carregamento é tardio,
-      // só ao enviar, com reserva para o compartilhamento do sistema.
-      let shareSingle: typeof import("react-native-share").default.shareSingle | undefined;
-      try {
-        shareSingle = require("react-native-share").default.shareSingle;
-      } catch {
-        shareSingle = undefined;
-      }
-      if (!shareSingle) {
-        // Expo Go: sem o módulo nativo, compartilha só o texto pela
-        // folha do sistema (dá para escolher o WhatsApp nela). A foto
-        // anexada só funciona no APK/build de desenvolvimento.
-        const result = await Share.share({ message: text });
-        if (result.action === Share.dismissedAction) return;
-        notifyWarning(
-          "No Expo Go o envio direto ao WhatsApp com foto não está disponível; o texto foi compartilhado pela folha do sistema. No APK instalado, a foto vai anexada.",
-        );
-        onClose();
+      // react-native-share é módulo nativo e não existe no Expo Go.
+      // A detecção é ANTES de chamar (ver lib/nativeShare): o require
+      // tardio sozinho não basta, porque o JS carrega e quem lança o
+      // Invariant 'RNShare' could not be found é a chamada nativa.
+      const nativeShare = loadNativeShare();
+      if (!nativeShare) {
+        await sendViaSystem(text);
         return;
       }
       const url = coverUrl ? await downloadCover(coverUrl) : undefined;
-      const result = await shareSingle({
-        social: "whatsapp" as never,
-        message: text,
-        ...(url ? { url, type: "image/jpeg" } : {}),
-      });
-      if (!result.success) return; // cancelou no WhatsApp: sem aviso
-      onClose();
+      try {
+        const result = await nativeShare.shareSingle({
+          social: "whatsapp" as never,
+          message: text,
+          ...(url ? { url, type: "image/jpeg" } : {}),
+        });
+        if (!result.success) return; // cancelou no WhatsApp: sem aviso
+        onClose();
+      } catch (error) {
+        // Defesa extra: se o nativo sumir mesmo após a detecção, cai
+        // na reserva em vez de mostrar detalhe interno na tela.
+        if (isNativeShareMissing(error)) {
+          await sendViaSystem(text);
+          return;
+        }
+        throw error;
+      }
     } catch (error) {
       if (isShareCancelled(error)) return;
+      console.warn("Falha ao compartilhar produto no WhatsApp:", error);
       // Mantém o editor aberto para o texto editado não se perder.
-      notifyError(
-        `Não foi possível abrir o WhatsApp. Verifique se ele está instalado. Motivo: ${errorMessage(error, "erro desconhecido")}`,
-      );
+      // Detalhe técnico só no console; na tela, português claro.
+      notifyError("Não foi possível abrir o WhatsApp. Verifique se ele está instalado.");
     } finally {
       setSharing(false);
     }

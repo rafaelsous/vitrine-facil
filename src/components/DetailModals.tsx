@@ -26,6 +26,8 @@ import {
 import { errorMessage, notifyError, notifySuccess, notifyWarning } from "../lib/toast";
 import { customerStats, formatPhoneInput } from "../lib/customers";
 import { saleItemsSummary } from "../lib/saleCart";
+import { buildReceiptHtml, receiptFileName } from "../lib/receipt";
+import { shareReceiptPdf } from "../lib/shareExport";
 import { Chip } from "./Chip";
 import { Field } from "./Field";
 import { formatDateBR } from "./DateField";
@@ -578,6 +580,8 @@ type SaleDetailProps = {
   /** Catálogo para nomear todos os itens da venda. */
   products?: Product[];
   customer?: Customer;
+  /** Nome da loja ativa, para o cabeçalho do recibo em PDF. */
+  storeName?: string;
   isDark: boolean;
   onClose: () => void;
   onEdit: (sale: Sale) => void;
@@ -592,6 +596,7 @@ export function SaleDetailModal({
   product,
   products,
   customer,
+  storeName,
   isDark,
   onClose,
   onEdit,
@@ -604,6 +609,8 @@ export function SaleDetailModal({
   // Aviso persistente na tela (além do toast), para o motivo de não
   // poder editar nunca depender só do toast sobre o modal.
   const [editFeedback, setEditFeedback] = useState<string | null>(null);
+  const [receiptBusy, setReceiptBusy] = useState(false);
+  const [receiptFeedback, setReceiptFeedback] = useState<string | null>(null);
   if (!sale) return null;
   const productName = product?.name ?? "Produto removido";
   const itemName = (productId: string) =>
@@ -624,6 +631,35 @@ export function SaleDetailModal({
       }
     } catch (error) {
       notifyError(errorMessage(error, "Não foi possível registrar o pagamento."));
+    }
+  };
+
+  const shareReceipt = async () => {
+    if (receiptBusy) return;
+    setReceiptBusy(true);
+    setReceiptFeedback(null);
+    try {
+      const html = buildReceiptHtml({
+        storeName: storeName?.trim() ? storeName : "Vitrine Fácil",
+        customerName: customer?.name,
+        customerPhone: customer?.phone ? formatPhoneInput(customer.phone) : null,
+        sale,
+        items: sale.items.map((item) => ({
+          name: itemName(item.productId),
+          variantLabel: item.variantLabel,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          total: item.total,
+        })),
+      });
+      await shareReceiptPdf(html, receiptFileName(storeName ?? "loja", sale.date));
+    } catch (error) {
+      const message = errorMessage(error, "Não foi possível gerar o recibo em PDF.");
+      setReceiptFeedback(message);
+      setScrollToEndSignal((signal) => signal + 1);
+      notifyError(message);
+    } finally {
+      setReceiptBusy(false);
     }
   };
 
@@ -721,6 +757,28 @@ export function SaleDetailModal({
           {sale.quantity} un. do estoque. Editar ou excluir a venda ajusta os dois automaticamente.
         </Text>
       )}
+      <View className="mt-5">
+        <Button
+          label="Compartilhar recibo em PDF"
+          secondary
+          loading={receiptBusy}
+          onPress={() => void shareReceipt()}
+        />
+      </View>
+      {receiptFeedback ? (
+        <View
+          testID="sale-receipt-feedback"
+          accessibilityRole="alert"
+          accessibilityLiveRegion="assertive"
+          className="mt-4 flex-row items-start gap-2 rounded-2xl border px-4 py-3"
+          style={{ backgroundColor: colors.selectedSurface, borderColor: colors.primaryText }}
+        >
+          <TriangleAlert color={colors.warning} size={22} />
+          <Text className="flex-1 text-base font-semibold" style={{ color: colors.text }}>
+            {receiptFeedback}
+          </Text>
+        </View>
+      ) : null}
       {editFeedback ? (
         <View
           testID="sale-edit-feedback"

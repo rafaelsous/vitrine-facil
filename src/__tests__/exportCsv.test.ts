@@ -1,0 +1,123 @@
+import {
+  CSV_BOM,
+  buildCsv,
+  csvCell,
+  csvDate,
+  csvMoney,
+  customersCsv,
+  exportFileName,
+  financeCsv,
+  productsCsv,
+  salesCsv,
+  type ExportSale,
+} from "../lib/exportCsv";
+
+describe("csvCell/buildCsv", () => {
+  it("escapa separador, aspas e quebra de linha", () => {
+    expect(csvCell("simples")).toBe("simples");
+    expect(csvCell("a;b")).toBe('"a;b"');
+    expect(csvCell('disse "oi"')).toBe('"disse ""oi"""');
+    expect(csvCell("linha1\nlinha2")).toBe('"linha1\nlinha2"');
+    expect(csvCell(null)).toBe("");
+    expect(csvCell(undefined)).toBe("");
+    expect(csvCell(3)).toBe("3");
+  });
+
+  it("começa com BOM UTF-8 e separa com ; e CRLF", () => {
+    const csv = buildCsv(["Nome", "Preço"], [["Calça", "49,90"]]);
+    expect(csv.startsWith(CSV_BOM)).toBe(true);
+    expect(csv).toBe(`${CSV_BOM}Nome;Preço\r\nCalça;49,90\r\n`);
+  });
+});
+
+describe("csvMoney/csvDate", () => {
+  it("valor monetário como número pt-BR, sem R$", () => {
+    expect(csvMoney(1234.5)).toBe("1.234,50");
+    expect(csvMoney(0)).toBe("0,00");
+    expect(csvMoney(49.9)).toBe("49,90");
+  });
+
+  it("data dd/mm/aaaa, vencimento sem depender de fuso", () => {
+    expect(csvDate("2027-01-29")).toBe("29/01/2027");
+    expect(csvDate("2026-12-22T12:00:00")).toBe("22/12/2026");
+    expect(csvDate(null)).toBe("");
+    expect(csvDate("não é data")).toBe("");
+  });
+});
+
+const sale: ExportSale = {
+  items: [
+    { productId: "p1", variantLabel: "M", quantity: 2, unitPrice: 149.9, total: 299.8 },
+    { productId: "p2", variantLabel: null, quantity: 1, unitPrice: 119.9, total: 119.9 },
+  ],
+  total: 419.7,
+  payment: "Fiado",
+  date: "2026-12-22T12:00:00",
+  customerId: "c1",
+  dueDate: "2027-01-20",
+  amountPaid: 100,
+};
+
+describe("CSVs por tipo", () => {
+  it("produtos com variações e estoque", () => {
+    const csv = productsCsv([
+      {
+        name: "Vestido; Midi",
+        category: "Roupas",
+        price: 149.9,
+        cost: 79.9,
+        stock: 15,
+        lowStockAt: 3,
+        color: "Lavanda",
+        variants: [
+          { label: "P", stock: 5 },
+          { label: "M", stock: 10 },
+        ],
+      },
+    ]);
+    expect(csv).toContain('"Vestido; Midi";Roupas;Lavanda;149,90;79,90;15;P: 5 | M: 10;3');
+  });
+
+  it("clientes com compras, total e a receber", () => {
+    const csv = customersCsv(
+      [{ id: "c1", name: "Mariana Costa", phone: "11900000001", notes: null }],
+      [sale],
+    );
+    expect(csv).toContain("Mariana Costa;11900000001;;1;419,70;319,70");
+  });
+
+  it("vendas: uma linha por item, com saldo do fiado parcial", () => {
+    const csv = salesCsv(
+      [sale],
+      [
+        { id: "p1", name: "Vestido Midi" },
+        { id: "p2", name: "Bolsa" },
+      ],
+      [{ id: "c1", name: "Mariana Costa", phone: "11900000001" }],
+      new Date(2026, 11, 23),
+    );
+    const lines = csv.trim().split("\r\n");
+    expect(lines).toHaveLength(3); // cabeçalho + 2 itens
+    expect(lines[1]).toContain("22/12/2026;Mariana Costa;11900000001;Fiado;Parcial;20/01/2027");
+    expect(lines[1]).toContain("Vestido Midi;M;2;149,90;299,80;419,70;100,00;319,70");
+    expect(lines[2]).toContain("Bolsa;;1;119,90;119,90");
+  });
+
+  it("financeiro com tipo e origem", () => {
+    const csv = financeCsv([
+      { type: "income", description: "Venda", amount: 419.7, date: "2026-12-22", saleId: "v1" },
+      { type: "expense", description: "Frete", amount: 60, date: "2026-12-22", saleId: null },
+    ]);
+    expect(csv).toContain("22/12/2026;Entrada;Venda;419,70;Venda");
+    expect(csv).toContain("22/12/2026;Saída;Frete;60,00;Manual");
+  });
+
+  it("nome de arquivo seguro com loja e data", () => {
+    expect(exportFileName("vendas", "Ana Modas", new Date(2026, 11, 23))).toBe(
+      "vitrine-facil-ana-modas-vendas-2026-12-23.csv",
+    );
+    expect(exportFileName("produtos", "Loja da Çã", new Date(2026, 0, 5))).toBe(
+      "vitrine-facil-loja-da-ca-produtos-2026-01-05.csv",
+    );
+  });
+});

@@ -50,3 +50,13 @@ export function moneyInputValue(value: number): string {
   if (!Number.isFinite(value) || value === 0) return "";
   return formatMoneyInput(String(Math.round(value * 100)));
 }
+
+/** Slug seguro para nome de arquivo ("Ana Modas" -> "ana-modas"). */
+export function slugify(value: string): string {
+  const dashed = normalizeSearch(value).replace(/[^a-z0-9]+/g, "-");
+  let start = 0;
+  let end = dashed.length;
+  while (start < end && dashed[start] === "-") start += 1;
+  while (end > start && dashed[end - 1] === "-") end -= 1;
+  return dashed.slice(start, end);
+}
