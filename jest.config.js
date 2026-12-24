@@ -9,6 +9,7 @@ module.exports = {
     "^react-native-qrcode-svg$": "<rootDir>/jest/mocks/qrcode-svg.js",
     "^expo-clipboard$": "<rootDir>/jest/mocks/expo-clipboard.js",
     "^expo-camera$": "<rootDir>/jest/mocks/expo-camera.js",
+    "^@react-native-async-storage/async-storage$": "<rootDir>/jest/mocks/async-storage.js",
   },
   collectCoverageFrom: [
     "src/lib/**/*.ts",

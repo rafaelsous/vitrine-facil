@@ -20,6 +20,7 @@ import * as Sharing from "expo-sharing";
 import { AppState } from "react-native";
 
 import { loadNativeShare } from "./nativeShare";
+import { csvToUtf8Base64 } from "./exportCsv";
 
 /** Tempo máximo para gerar o PDF / gravar o CSV antes de desistir. */
 export const GENERATE_TIMEOUT_MS = 20_000;
@@ -169,9 +170,13 @@ export async function shareCsvFile(fileName: string, content: string): Promise<v
   try {
     if (!FileSystem.cacheDirectory) throw new Error("cache indisponível");
     const uri = `${FileSystem.cacheDirectory}${fileName}`;
+    // Bytes exatos via base64, não a string: o CSV abria certo no PC
+    // e com acentos quebrados no celular — planilha móvel/gravador
+    // nativo pode descartar o BOM da string e ler como ANSI. Com
+    // base64 o arquivo começa garantido com o BOM UTF-8 (EF BB BF).
     await withTimeout(
-      FileSystem.writeAsStringAsync(uri, content, {
-        encoding: FileSystem.EncodingType.UTF8,
+      FileSystem.writeAsStringAsync(uri, csvToUtf8Base64(content), {
+        encoding: FileSystem.EncodingType.Base64,
       }),
       GENERATE_TIMEOUT_MS,
       "A geração do arquivo de exportação demorou demais. Tente novamente.",

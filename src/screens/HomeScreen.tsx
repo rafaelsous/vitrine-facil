@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
   ChevronRight,
@@ -7,7 +7,10 @@ import {
   TriangleAlert,
   WalletCards,
   HandCoins,
+  PackageSearch,
   Store as StoreIcon,
+  Eye,
+  EyeOff,
 } from "lucide-react-native";
 import { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
 
@@ -16,9 +19,15 @@ import { Button, Card, Screen, money, offlineReason } from "../components/UI";
 import { HomeSkeleton } from "../components/ScreenSkeletons";
 import { CachedImage } from "../components/CachedImage";
 
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
 import { useApp } from "../store/AppStore";
 import { summarizeReceivables } from "../lib/receivables";
+import { summarizeInventoryValue, type InventoryValue } from "../lib/stock";
 import { getThemeColors } from "../theme";
+
+const HIDE_VALUES_KEY = "vitrine-facil-home-values-hidden";
+const HIDDEN_VALUE = "R$ ••••";
 
 type Props = BottomTabScreenProps<RootTabParamList, "Início">;
 
@@ -36,6 +45,28 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
   } = useApp();
   const colors = getThemeColors(isDark);
   const [failedLogoPath, setFailedLogoPath] = useState<string>();
+  const [valuesHidden, setValuesHidden] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void AsyncStorage.getItem(HIDE_VALUES_KEY)
+      .then((saved) => {
+        if (active && saved === "1") setValuesHidden(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const toggleValuesHidden = () => {
+    setValuesHidden((hidden) => {
+      const next = !hidden;
+      void AsyncStorage.setItem(HIDE_VALUES_KEY, next ? "1" : "0").catch(() => undefined);
+      return next;
+    });
+  };
+  const displayMoney = (value: number) => (valuesHidden ? HIDDEN_VALUE : money(value));
 
   const monthSummary = useMemo(() => {
     const now = new Date();
@@ -59,15 +90,14 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
   }, [entries, sales]);
 
   const receivables = useMemo(() => summarizeReceivables(sales), [sales]);
-  const overdueLabel =
-    receivables.overdueCount > 0
-      ? `, ${receivables.overdueCount} vencidas somando ${money(receivables.overdueTotal)}`
-      : "";
-  const receivablesLabel = `Total a receber a prazo: ${money(receivables.total)}, ${receivables.openCount} vendas em aberto${overdueLabel}. Toque para ver as vendas.`;
+  const receivablesLabel = receivablesAccessibilityLabel(receivables, valuesHidden);
   let openLabel = "Nenhuma venda a prazo em aberto";
   if (receivables.openCount === 1) openLabel = "1 venda a prazo em aberto";
   else if (receivables.openCount > 1)
     openLabel = `${receivables.openCount} vendas a prazo em aberto`;
+
+  const inventory = useMemo(() => summarizeInventoryValue(products), [products]);
+  const inventoryLabel = inventoryAccessibilityLabel(inventory, valuesHidden);
 
   const stock = products.reduce((total, product) => total + product.stock, 0);
   const low = products.filter((product) => product.stock <= product.lowStockAt).length;
@@ -114,6 +144,11 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
             {currentStore?.name ?? "Minha loja"}
           </Text>
         </View>
+        <ValuesVisibilityToggle
+          hidden={valuesHidden}
+          isDark={isDark}
+          onPress={toggleValuesHidden}
+        />
       </View>
 
       {storeDataError ? (
@@ -142,13 +177,14 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
         <Card tone="primary" className="mb-5">
           <Text className="text-base font-medium text-violet-100">Saldo do mês</Text>
           <Text
-            accessibilityLabel={`Saldo do mês: ${money(monthSummary.balance)}`}
+            accessibilityLabel={`Saldo do mês: ${valuesHidden ? "valor oculto" : money(monthSummary.balance)}`}
             className="mt-2 text-3xl font-bold text-white"
           >
-            {money(monthSummary.balance)}
+            {displayMoney(monthSummary.balance)}
           </Text>
           <Text className="mt-2 text-base leading-6 text-violet-100">
-            Entradas {money(monthSummary.income)} · Saídas {money(monthSummary.expenses)}
+            Entradas {displayMoney(monthSummary.income)} · Saídas{" "}
+            {displayMoney(monthSummary.expenses)}
           </Text>
           <Text className="mt-1 text-base text-violet-100">
             {monthSummary.salesCount}{" "}
@@ -174,7 +210,7 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
               <ChevronRight color={colors.muted} size={22} />
             </View>
             <Text className="mt-2 text-3xl font-bold" style={{ color: colors.primaryText }}>
-              {money(receivables.total)}
+              {displayMoney(receivables.total)}
             </Text>
             <Text className="mt-1 text-base" style={{ color: colors.muted }}>
               {openLabel}
@@ -185,12 +221,20 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
                 <Text className="text-base font-semibold" style={{ color: colors.danger }}>
                   {receivables.overdueCount}{" "}
                   {receivables.overdueCount === 1 ? "vencida" : "vencidas"} ·{" "}
-                  {money(receivables.overdueTotal)}
+                  {displayMoney(receivables.overdueTotal)}
                 </Text>
               </View>
             ) : null}
           </Card>
         </Pressable>
+
+        <InventoryCard
+          inventory={inventory}
+          accessibilityLabel={inventoryLabel}
+          valuesHidden={valuesHidden}
+          isDark={isDark}
+          onPress={() => navigation.navigate("Produtos")}
+        />
 
         <View className="mb-5 flex-row gap-3">
           <Card className="flex-1">
@@ -243,6 +287,133 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
         </View>
       </View>
     </Screen>
+  );
+}
+
+type ReceivablesSummary = ReturnType<typeof summarizeReceivables>;
+
+/** Rótulo acessível do card a receber, sem vazar valor oculto. */
+function receivablesAccessibilityLabel(receivables: ReceivablesSummary, valuesHidden: boolean) {
+  let overdueLabel = "";
+  if (receivables.overdueCount > 0) {
+    overdueLabel = `, ${receivables.overdueCount} vencidas`;
+    if (!valuesHidden) overdueLabel += ` somando ${money(receivables.overdueTotal)}`;
+  }
+  const total = valuesHidden ? "valor oculto" : money(receivables.total);
+  return (
+    `Total a receber a prazo: ${total}, ${receivables.openCount} vendas em aberto` +
+    `${overdueLabel}. Toque para ver as vendas.`
+  );
+}
+
+/** Rótulo acessível do card investido, sem vazar valor oculto. */
+function inventoryAccessibilityLabel(inventory: InventoryValue, valuesHidden: boolean) {
+  const invested = valuesHidden ? "valor oculto" : money(inventory.invested);
+  const potential = valuesHidden ? "valor oculto" : money(inventory.potentialRevenue);
+  const unitLabel = inventory.units === 1 ? "item" : "itens";
+  return (
+    `Investido em mercadorias: ${invested} em ${inventory.units} ${unitLabel} em estoque. ` +
+    `Valor potencial de venda: ${potential}. Toque para ver os produtos.`
+  );
+}
+
+/** Olho do cabeçalho: oculta/mostra os valores monetários da Home. */
+function ValuesVisibilityToggle({
+  hidden,
+  isDark,
+  onPress,
+}: Readonly<{ hidden: boolean; isDark: boolean; onPress: () => void }>) {
+  const colors = getThemeColors(isDark);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={hidden ? "Mostrar valores monetários" : "Ocultar valores monetários"}
+      accessibilityState={{ selected: hidden }}
+      accessibilityHint={
+        hidden
+          ? "Os valores da tela inicial estão ocultos"
+          : "Os valores da tela inicial estão visíveis"
+      }
+      android_ripple={{ color: colors.selectedSurface }}
+      hitSlop={8}
+      onPress={onPress}
+      style={{
+        width: 48,
+        height: 48,
+        borderRadius: 24,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: colors.surface,
+        borderWidth: 1,
+        borderColor: colors.border,
+      }}
+    >
+      {hidden ? (
+        <EyeOff color={colors.muted} size={24} />
+      ) : (
+        <Eye color={colors.primaryText} size={24} />
+      )}
+    </Pressable>
+  );
+}
+
+/** Card do total investido em mercadorias (custo × estoque). */
+function InventoryCard({
+  inventory,
+  accessibilityLabel,
+  valuesHidden,
+  isDark,
+  onPress,
+}: Readonly<{
+  inventory: InventoryValue;
+  accessibilityLabel: string;
+  valuesHidden: boolean;
+  isDark: boolean;
+  onPress: () => void;
+}>) {
+  const colors = getThemeColors(isDark);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      android_ripple={{ color: colors.selectedSurface }}
+      onPress={onPress}
+      style={{ borderRadius: 16 }}
+    >
+      <Card className="mb-5">
+        <View className="flex-row items-center justify-between gap-3">
+          <View className="flex-row items-center gap-2">
+            <PackageSearch color={colors.primaryText} size={22} />
+            <Text className="text-base font-semibold" style={{ color: colors.text }}>
+              Investido em mercadorias
+            </Text>
+          </View>
+          <ChevronRight color={colors.muted} size={22} />
+        </View>
+        {/* Mesmo destaque dos cards Saldo e Total a receber. Os dois
+            valores se diferenciam pela cor — investido no violeta da
+            marca, potencial no verde de entrada — sempre com rótulo,
+            para não depender só da cor. Tokens AA nos dois temas. */}
+        <Text className="mt-2 text-3xl font-bold" style={{ color: colors.primaryText }}>
+          {valuesHidden ? HIDDEN_VALUE : money(inventory.invested)}
+        </Text>
+        <Text className="mt-1 text-base leading-6" style={{ color: colors.muted }}>
+          Potencial de venda:{" "}
+          <Text className="text-xl font-bold" style={{ color: colors.success }}>
+            {valuesHidden ? HIDDEN_VALUE : money(inventory.potentialRevenue)}
+          </Text>
+        </Text>
+        {inventory.productsWithoutCost > 0 ? (
+          <Text className="mt-1 text-base leading-6" style={{ color: colors.muted }}>
+            {inventory.productsWithoutCost}{" "}
+            {inventory.productsWithoutCost === 1
+              ? "produto sem custo informado não entra"
+              : "produtos sem custo informado não entram"}{" "}
+            no total investido.
+          </Text>
+        ) : null}
+      </Card>
+    </Pressable>
   );
 }
 

@@ -160,11 +160,12 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
   // Só a loja ativa entra (products/sales/entries/customers já são dela).
   const exportData = async (kind: ExportKind) => {
     if (!currentStore || exporting) return;
+    const today = new Date();
     const content = {
-      produtos: () => productsCsv(products),
-      clientes: () => customersCsv(customers, sales),
-      vendas: () => salesCsv(sales, products, customers),
-      financeiro: () => financeCsv(entries),
+      produtos: () => productsCsv(products, today, currentStore.name),
+      clientes: () => customersCsv(customers, sales, today, currentStore.name),
+      vendas: () => salesCsv(sales, products, customers, today, currentStore.name),
+      financeiro: () => financeCsv(entries, today, currentStore.name),
     }[kind]();
     setExporting(kind);
     try {

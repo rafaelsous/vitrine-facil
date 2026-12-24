@@ -87,10 +87,24 @@ afterEach(() => {
 
 describe("shareCsvFile", () => {
   it("grava o CSV no cache e abre a folha de compartilhamento", async () => {
-    await shareCsvFile("vendas.csv", "a;b\r\n");
-    expect(writeMock).toHaveBeenCalledWith("file:///cache/vendas.csv", "a;b\r\n", {
-      encoding: "utf8",
-    });
+    await shareCsvFile("vendas.csv", "Nome;Preço\r\nCalça;49,90\r\n");
+    // Bytes exatos via base64: começa com o BOM UTF-8 (EF BB BF) e
+    // os acentos vão em UTF-8 — no celular não quebra mais.
+    const [, written, options] = writeMock.mock.calls[0];
+    expect(options).toEqual({ encoding: "base64" });
+    const NodeBuffer = (
+      globalThis as unknown as {
+        Buffer: {
+          from: (
+            value: string,
+            encoding: string,
+          ) => { toString: (enc: string) => string; [index: number]: number };
+        };
+      }
+    ).Buffer;
+    const bytes = NodeBuffer.from(written as string, "base64");
+    expect([bytes[0], bytes[1], bytes[2]]).toEqual([0xef, 0xbb, 0xbf]);
+    expect(bytes.toString("utf8")).toBe("\uFEFFNome;Preço\r\nCalça;49,90\r\n");
     expect(shareMock).toHaveBeenCalledWith(
       "file:///cache/vendas.csv",
       expect.objectContaining({ mimeType: "text/csv" }),

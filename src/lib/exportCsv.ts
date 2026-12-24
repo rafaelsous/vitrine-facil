@@ -1,12 +1,20 @@
 /**
  * Exportação dos dados da loja ativa em CSV (lógica pura/testável).
  *
- * Formato pensado para abrir direto no Excel pt-BR: separador ";",
- * BOM UTF-8 no início (acentos corretos), valores monetários como
- * número pt-BR ("1.234,56", sem "R$", para o Excel somar) e datas
- * dd/mm/aaaa. Fotos não vão no CSV (só os dados cadastrais).
+ * Formato pensado para abrir direto no Excel pt-BR, no computador e
+ * no celular: separador ";", BOM UTF-8 no início (acentos corretos),
+ * linhas CRLF, valores monetários como número pt-BR ("1.234,56",
+ * sem "R$", para o Excel somar) e datas dd/mm/aaaa. Fotos não vão
+ * no CSV (só os dados cadastrais).
+ *
+ * Cada arquivo abre com um resumo (título, data e totais) em linhas
+ * de célula única ANTES do cabeçalho: a usuária vê os totais ao
+ * abrir, sem linha de total no rodapé contaminando a soma das
+ * colunas na planilha. Depois do resumo vai uma linha em branco e
+ * então o cabeçalho com os dados.
  */
 import { slugify } from "./format";
+import { summarizeInventoryValue } from "./stock";
 import { sortVariantsBySize } from "./sizeOrder";
 import {
   RECEIVABLE_STATUS_LABEL,
@@ -70,13 +78,82 @@ export function csvCell(value: string | number | null | undefined): string {
   return text;
 }
 
-/** Monta o CSV completo (BOM + cabeçalho + linhas, CRLF). */
+/**
+ * Monta o CSV completo (BOM + resumo + linha em branco + cabeçalho
+ * + linhas, CRLF). O resumo é opcional; cada linha dele é célula
+ * única, sem valor numérico nas colunas de dados.
+ */
 export function buildCsv(
   headers: string[],
   rows: (string | number | null | undefined)[][],
+  summary: string[] = [],
+  optionalColumns: string[] = [],
 ): string {
-  const lines = [headers, ...rows].map((row) => row.map(csvCell).join(";"));
+  // Coluna opcional toda vazia (cor, código, observações...) só
+  // ocupa largura na tela do celular: sai do arquivo. Com um valor
+  // que seja, fica — e as linhas sem valor mantêm a célula vazia.
+  const keptIndexes = headers
+    .map((header, index) => ({ header, index }))
+    .filter(
+      ({ header, index }) =>
+        !optionalColumns.includes(header) ||
+        rows.some((row) => row[index] !== null && row[index] !== undefined && row[index] !== ""),
+    )
+    .map(({ index }) => index);
+  const keptHeaders = keptIndexes.map((index) => headers[index]);
+  const keptRows = rows.map((row) => keptIndexes.map((index) => row[index]));
+  const summaryLines = summary.length > 0 ? [...summary.map(csvCell), ""] : [];
+  const lines = [
+    ...summaryLines,
+    ...[keptHeaders, ...keptRows].map((row) => row.map(csvCell).join(";")),
+  ];
   return `${CSV_BOM}${lines.join("\r\n")}\r\n`;
+}
+
+const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/**
+ * Codifica o texto em UTF-8 e devolve em base64, byte a byte.
+ *
+ * Por que não gravar a string direto: o CSV já nascia com BOM na
+ * string e `encoding: UTF8` na gravação, abria certo no PC, mas no
+ * celular os acentos quebravam — planilha móvel que não reconhece o
+ * BOM (ou gravação nativa que o descarta/normaliza) lê os bytes
+ * como ANSI e "Calça" vira caracteres estranhos. Gravando os bytes
+ * exatos via base64, o arquivo começa garantido com EF BB BF e todo
+ * acento vai em UTF-8, sem depender de como o gravador nativo
+ * trata a string. Teste em exportCsv.test.ts confere os bytes.
+ */
+export function csvToUtf8Base64(content: string): string {
+  const text = content.startsWith(CSV_BOM) ? content : `${CSV_BOM}${content}`;
+  const bytes: number[] = [];
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code < 0x80) {
+      bytes.push(code);
+    } else if (code < 0x800) {
+      bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+    } else if (code < 0x10000) {
+      bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+    } else {
+      bytes.push(
+        0xf0 | (code >> 18),
+        0x80 | ((code >> 12) & 0x3f),
+        0x80 | ((code >> 6) & 0x3f),
+        0x80 | (code & 0x3f),
+      );
+    }
+  }
+  let base64 = "";
+  for (let index = 0; index < bytes.length; index += 3) {
+    const [first, second, third] = bytes.slice(index, index + 3);
+    base64 += BASE64_ALPHABET[first >> 2];
+    base64 += BASE64_ALPHABET[((first & 0x03) << 4) | ((second ?? 0) >> 4)];
+    base64 +=
+      second === undefined ? "=" : BASE64_ALPHABET[((second & 0x0f) << 2) | ((third ?? 0) >> 6)];
+    base64 += third === undefined ? "=" : BASE64_ALPHABET[third & 0x3f];
+  }
+  return base64;
 }
 
 /** Valor monetário como número pt-BR ("1.234,56"), sem símbolo. */
@@ -102,11 +179,43 @@ export function csvDate(value?: string | null): string {
   return `${day}/${month}/${date.getFullYear()}`;
 }
 
+/** Título (com a loja) + data do resumo que abre cada arquivo. */
+function summaryTitle(kindLabel: string, today: Date, storeName?: string): string[] {
+  const store = storeName?.trim() ? ` da loja ${storeName.trim()}` : "";
+  return [`Vitrine Fácil — ${kindLabel}${store}`, `Exportado em ${csvDate(today.toISOString())}`];
+}
+
+/** Linha de total do resumo, com R$ (é leitura, não coluna somável). */
+function summaryMoney(label: string, value: number): string {
+  return `${label}: R$ ${csvMoney(value)}`;
+}
+
 /**
  * Uma linha por variação (com o código dela, ou o do produto quando a
  * variação não tem código próprio); produto sem variações, uma linha.
  */
-export function productsCsv(products: ExportProduct[]): string {
+export function productsCsv(
+  products: ExportProduct[],
+  today = new Date(),
+  storeName?: string,
+): string {
+  const inventory = summarizeInventoryValue(products);
+  const summary = [
+    ...summaryTitle("Produtos", today, storeName),
+    `Produtos cadastrados: ${products.length}`,
+    `Itens em estoque: ${inventory.units}`,
+    summaryMoney("Total investido em mercadorias (custo × estoque)", inventory.invested),
+    summaryMoney("Valor potencial de venda (preço × estoque)", inventory.potentialRevenue),
+    ...(inventory.productsWithoutCost > 0
+      ? [
+          `Observação: ${inventory.productsWithoutCost} ${
+            inventory.productsWithoutCost === 1
+              ? "produto sem custo informado não entra"
+              : "produtos sem custo informado não entram"
+          } no total investido.`,
+        ]
+      : []),
+  ];
   const rows = products.flatMap((product) => {
     const base = [product.name, product.category, product.color ?? ""];
     const tail = [csvMoney(product.price), csvMoney(product.cost)];
@@ -135,25 +244,46 @@ export function productsCsv(products: ExportProduct[]): string {
       "Alerta de estoque baixo em",
     ],
     rows,
+    summary,
+    ["Cor", "Tamanho / variação", "Código de barras"],
   );
 }
 
-export function customersCsv(customers: ExportCustomer[], sales: ExportSale[]): string {
+export function customersCsv(
+  customers: ExportCustomer[],
+  sales: ExportSale[],
+  today = new Date(),
+  storeName?: string,
+): string {
+  const rows = customers.map((customer) => {
+    const own = sales.filter((sale) => sale.customerId === customer.id);
+    const total = own.reduce((sum, sale) => sum + sale.total, 0);
+    const receivable = own.reduce((sum, sale) => sum + saleBalance(sale), 0);
+    return { customer, purchases: own.length, total, receivable };
+  });
   return buildCsv(
     ["Cliente", "Telefone / WhatsApp", "Observações", "Compras", "Total comprado", "A receber"],
-    customers.map((customer) => {
-      const own = sales.filter((sale) => sale.customerId === customer.id);
-      const total = own.reduce((sum, sale) => sum + sale.total, 0);
-      const receivable = own.reduce((sum, sale) => sum + saleBalance(sale), 0);
-      return [
-        customer.name,
-        customer.phone ?? "",
-        customer.notes ?? "",
-        own.length,
-        csvMoney(total),
-        csvMoney(receivable),
-      ];
-    }),
+    rows.map(({ customer, purchases, total, receivable }) => [
+      customer.name,
+      customer.phone ?? "",
+      customer.notes ?? "",
+      purchases,
+      csvMoney(total),
+      csvMoney(receivable),
+    ]),
+    [
+      ...summaryTitle("Clientes", today, storeName),
+      `Clientes cadastrados: ${customers.length}`,
+      summaryMoney(
+        "Total comprado pelos clientes",
+        rows.reduce((sum, row) => sum + row.total, 0),
+      ),
+      summaryMoney(
+        "Total a receber dos clientes",
+        rows.reduce((sum, row) => sum + row.receivable, 0),
+      ),
+    ],
+    ["Telefone / WhatsApp", "Observações"],
   );
 }
 
@@ -163,6 +293,7 @@ export function salesCsv(
   products: { id: string; name: string }[],
   customers: ExportCustomer[],
   today = new Date(),
+  storeName?: string,
 ): string {
   const productName = (id: string) =>
     products.find((product) => product.id === id)?.name ?? "Produto removido";
@@ -205,10 +336,41 @@ export function salesCsv(
       "Saldo a receber",
     ],
     rows,
+    [
+      ...summaryTitle("Vendas", today, storeName),
+      `Vendas registradas: ${sales.length}`,
+      `Itens vendidos: ${sales.reduce(
+        (sum, sale) => sum + sale.items.reduce((items, item) => items + item.quantity, 0),
+        0,
+      )}`,
+      summaryMoney(
+        "Total vendido",
+        sales.reduce((sum, sale) => sum + sale.total, 0),
+      ),
+      summaryMoney(
+        "Total recebido",
+        sales.reduce((sum, sale) => sum + Math.min(sale.amountPaid, sale.total), 0),
+      ),
+      summaryMoney(
+        "Saldo a receber",
+        sales.reduce((sum, sale) => sum + saleBalance(sale), 0),
+      ),
+    ],
+    ["Telefone / WhatsApp", "Vencimento a prazo", "Tamanho / variação"],
   );
 }
 
-export function financeCsv(entries: ExportFinanceEntry[]): string {
+export function financeCsv(
+  entries: ExportFinanceEntry[],
+  today = new Date(),
+  storeName?: string,
+): string {
+  const income = entries
+    .filter((entry) => entry.type === "income")
+    .reduce((sum, entry) => sum + entry.amount, 0);
+  const expenses = entries
+    .filter((entry) => entry.type === "expense")
+    .reduce((sum, entry) => sum + entry.amount, 0);
   return buildCsv(
     ["Data", "Tipo", "Descrição", "Valor", "Origem"],
     entries.map((entry) => [
@@ -218,6 +380,13 @@ export function financeCsv(entries: ExportFinanceEntry[]): string {
       csvMoney(entry.amount),
       entry.saleId ? "Venda" : "Manual",
     ]),
+    [
+      ...summaryTitle("Financeiro", today, storeName),
+      `Lançamentos: ${entries.length}`,
+      summaryMoney("Total de entradas", income),
+      summaryMoney("Total de saídas", expenses),
+      summaryMoney("Saldo (entradas − saídas)", income - expenses),
+    ],
   );
 }
 

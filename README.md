@@ -39,9 +39,16 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
 * **Conta e lojas**: cadastro e login com e-mail e senha, recuperação de
   senha, múltiplas lojas vinculadas ao mesmo usuário, logo da loja
   (opcional, com recorte quadrado) e tema dinâmico: por padrão acompanha o tema do dispositivo (claro/escuro, reagindo à troca no sistema), e na aba Conta, na seção Aparência, um botão único alterna entre claro, escuro e automático (ícone de sol, lua ou contraste, mostrando o estado atual). A aba Conta é organizada em seções: Conta, Aparência, Lojas vinculadas, Catálogo por link e Exportar dados da loja — as duas últimas recolhíveis pelo título e ocultas por padrão, para não ocupar a tela de quem só passou pela Conta.
-* **Início**: saldo do mês (entradas − saídas), **card "Total a receber"**
+* **Início**: saldo do mês (entradas − saídas), com **olho no cabeçalho
+  para ocultar os valores monetários** da tela (saldo, entradas/saídas,
+  total a receber e investido/potencial viram `R$ ••••`; a preferência
+  fica salva no aparelho), **card "Total a receber"**
   (soma das vendas a prazo em aberto, com destaque dos vencidos; toque abre as
-  Vendas), itens em estoque, produtos com estoque baixo e acesso rápido.
+  Vendas), **card "Investido em mercadorias"** (custo × estoque por
+  variação, com o valor potencial de venda ao lado; produto sem custo
+  informado fica fora do investido e o card avisa; toque abre os
+  Produtos, onde o mesmo resumo aparece no cabeçalho fixo), itens em
+  estoque, produtos com estoque baixo e acesso rápido.
 * **Produtos**: cadastro, edição e exclusão, com categoria, cor, preço de
   venda e custo (com formatação monetária enquanto digita) e **vários
   tamanhos no mesmo produto** — um popup mostra as variações da categoria
@@ -197,12 +204,24 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
 * **Exportar dados**: na aba Conta, na seção recolhível "Exportar dados da loja" (oculta por padrão; tocar no título exibe), linhas compactas (ícone, nome e contagem de registros) para exportar **produtos,
   clientes, vendas (uma linha por item) e financeiro** — produtos vão uma linha por variação, com a coluna do código de barras da loja ativa
   em CSV (um arquivo por tipo, pela folha de compartilhamento do
-  sistema — WhatsApp, e-mail, Drive etc.). O formato abre direto no
-  Excel pt-BR: separador `;`, BOM UTF-8 para os acentos, valores como
-  número pt-BR (`1.234,56`, sem `R$`, para a planilha somar) e datas
-  dd/mm/aaaa. Só entram dados da loja ativa; as **fotos dos produtos
-  não vão no CSV**. É uma cópia para consulta/conferência — não é o
-  backup do banco (ver "Backup semanal do Supabase").
+  sistema — WhatsApp, e-mail, Drive etc.). Cada arquivo abre com um
+  **resumo no topo** — título com o nome da loja, data da exportação e
+  os totais do tipo (produtos: total investido em mercadorias e valor
+  potencial de venda; clientes: total comprado e a receber; vendas:
+  total vendido, recebido e saldo a receber; financeiro: entradas,
+  saídas e saldo) — em linhas de célula única antes do cabeçalho,
+  separadas por uma linha em branco, para os totais não contaminarem
+  a soma das colunas. Coluna opcional toda vazia (cor, código de
+  barras, observações...) sai do arquivo. O formato abre direto no
+  Excel pt-BR, no computador e no celular: separador `;`, linhas
+  CRLF, valores como número pt-BR (`1.234,56`, sem `R$`, para a
+  planilha somar) e datas dd/mm/aaaa. Os bytes são gravados exatos
+  via base64 começando com o BOM UTF-8 (EF BB BF): gravar a string
+  direto abria certo no PC e com acentos quebrados no celular, onde
+  a planilha/gravador pode descartar o BOM e ler como ANSI. Só entram
+  dados da loja ativa; as **fotos dos produtos não vão no CSV**. É uma
+  cópia para consulta/conferência — não é o backup do banco (ver
+  "Backup semanal do Supabase").
 * **Local-first transparente (Fase 3b estendida)**: toda criação e
   edição salva **primeiro no aparelho** e sincroniza em segundo plano
   imediatamente — mesmo online, a tela não espera a ida e volta ao

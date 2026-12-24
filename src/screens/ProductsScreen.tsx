@@ -48,7 +48,13 @@ import {
   normalizeBarcode,
 } from "../lib/barcode";
 import { BarcodeScannerModal } from "../components/BarcodeScannerModal";
-import { isLowStock, isOutOfStock, matchesStockFilter, type StockFilter } from "../lib/stock";
+import {
+  isLowStock,
+  isOutOfStock,
+  matchesStockFilter,
+  summarizeInventoryValue,
+  type StockFilter,
+} from "../lib/stock";
 
 import { Product, useApp } from "../store/AppStore";
 import { getThemeColors } from "../theme";
@@ -232,6 +238,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
   // Leitor aberto para o produto ("product") ou para um tamanho (rótulo).
   const [scannerTarget, setScannerTarget] = useState<string>();
 
+  const inventory = useMemo(() => summarizeInventoryValue(products), [products]);
   const lowStockCount = products.filter(isLowStock).length;
   const outOfStockCount = products.filter(isOutOfStock).length;
 
@@ -813,6 +820,26 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
                 selected={stockFilter === "out"}
                 onPress={() => setStockFilter("out")}
               />
+            </View>
+          )}
+          {products.length > 0 && (
+            <View
+              accessible
+              accessibilityLabel={`Investido em mercadorias: ${money(inventory.invested)}. Valor potencial de venda: ${money(inventory.potentialRevenue)}.`}
+              className="mb-2"
+            >
+              <Text className="text-base leading-6" style={{ color: colors.muted }}>
+                Investido em mercadorias:{" "}
+                <Text className="font-bold" style={{ color: colors.primaryText }}>
+                  {money(inventory.invested)}
+                </Text>
+              </Text>
+              <Text className="text-base leading-6" style={{ color: colors.muted }}>
+                Potencial de venda:{" "}
+                <Text className="font-bold" style={{ color: colors.primaryText }}>
+                  {money(inventory.potentialRevenue)}
+                </Text>
+              </Text>
             </View>
           )}
           <ListCountLabel

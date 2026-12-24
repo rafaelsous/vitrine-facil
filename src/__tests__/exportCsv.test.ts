@@ -4,6 +4,7 @@ import {
   csvCell,
   csvDate,
   csvMoney,
+  csvToUtf8Base64,
   customersCsv,
   exportFileName,
   financeCsv,
@@ -27,6 +28,77 @@ describe("csvCell/buildCsv", () => {
     const csv = buildCsv(["Nome", "Preço"], [["Calça", "49,90"]]);
     expect(csv.startsWith(CSV_BOM)).toBe(true);
     expect(csv).toBe(`${CSV_BOM}Nome;Preço\r\nCalça;49,90\r\n`);
+  });
+
+  it("resumo vai no topo em célula única, linha em branco e cabeçalho", () => {
+    const csv = buildCsv(
+      ["Nome", "Valor"],
+      [["Calça", "49,90"]],
+      ["Vitrine Fácil — Produtos da loja Ana Modas", "Total investido: R$ 49,90"],
+    );
+    expect(csv).toBe(
+      `${CSV_BOM}Vitrine Fácil — Produtos da loja Ana Modas\r\n` +
+        `Total investido: R$ 49,90\r\n\r\nNome;Valor\r\nCalça;49,90\r\n`,
+    );
+  });
+
+  it("coluna opcional toda vazia sai; com algum valor, fica", () => {
+    const semCor = buildCsv(["Produto", "Cor", "Preço"], [["Vestido", "", "149,90"]], [], ["Cor"]);
+    expect(semCor).toBe(`${CSV_BOM}Produto;Preço\r\nVestido;149,90\r\n`);
+    const comCor = buildCsv(
+      ["Produto", "Cor", "Preço"],
+      [
+        ["Vestido", "Lavanda", "149,90"],
+        ["Bolsa", "", "119,90"],
+      ],
+      [],
+      ["Cor"],
+    );
+    expect(comCor).toContain("Produto;Cor;Preço");
+    expect(comCor).toContain("Bolsa;;119,90");
+  });
+});
+
+describe("csvToUtf8Base64 (bytes exatos do arquivo)", () => {
+  // Buffer é do Node (ambiente do Jest); sem @types/node no projeto,
+  // o acesso vai por globalThis com o tipo mínimo usado aqui.
+  const NodeBuffer = (
+    globalThis as unknown as {
+      Buffer: {
+        from: (
+          value: string | number[],
+          encoding?: string,
+        ) => {
+          subarray: (start: number, end?: number) => { toString: (enc: string) => string };
+          toString: (enc: string) => string;
+          includes: (needle: unknown) => boolean;
+          [index: number]: number;
+        };
+      };
+    }
+  ).Buffer;
+  const decode = (base64: string) => NodeBuffer.from(base64, "base64");
+
+  it("começa com os bytes do BOM UTF-8 (EF BB BF)", () => {
+    const bytes = decode(csvToUtf8Base64("Nome;Preço\r\nCalça;49,90\r\n"));
+    expect([bytes[0], bytes[1], bytes[2]]).toEqual([0xef, 0xbb, 0xbf]);
+  });
+
+  it("acentos e cedilha vão em UTF-8, sem duplicar BOM existente", () => {
+    const csv = buildCsv(["Produto", "Situação"], [["Calça jeans — coração", "A prazo"]]);
+    const bytes = decode(csvToUtf8Base64(csv));
+    expect([bytes[0], bytes[1], bytes[2]]).toEqual([0xef, 0xbb, 0xbf]);
+    expect(bytes.subarray(3, 6).toString("hex")).not.toBe("efbbbf");
+    expect(bytes.toString("utf8")).toBe(csv);
+    // ç = C3 A7, ã = C3 A3, — = E2 80 94 em UTF-8.
+    expect(bytes.includes(NodeBuffer.from([0xc3, 0xa7]))).toBe(true);
+    expect(bytes.includes(NodeBuffer.from([0xc3, 0xa3]))).toBe(true);
+    expect(bytes.includes(NodeBuffer.from([0xe2, 0x80, 0x94]))).toBe(true);
+  });
+
+  it("emoji (par de substituição) codifica em 4 bytes UTF-8", () => {
+    const bytes = decode(csvToUtf8Base64("🛍️"));
+    expect(bytes.toString("utf8")).toBe(`${CSV_BOM}🛍️`);
   });
 });
 
@@ -76,6 +148,9 @@ describe("CSVs por tipo", () => {
         ],
       },
     ]);
+    expect(csv).toContain("Vitrine Fácil — Produtos");
+    expect(csv).toContain("Total investido em mercadorias (custo × estoque): R$ 1.198,50");
+    expect(csv).toContain("Valor potencial de venda (preço × estoque): R$ 2.248,50");
     expect(csv).toContain("Código de barras");
     expect(csv).toContain('"Vestido; Midi";Roupas;Lavanda;P;VF000010;149,90;79,90;5;3');
     expect(csv).toContain('"Vestido; Midi";Roupas;Lavanda;M;7891000315507;149,90;79,90;10;3');
@@ -86,7 +161,10 @@ describe("CSVs por tipo", () => {
       [{ id: "c1", name: "Mariana Costa", phone: "11900000001", notes: null }],
       [sale],
     );
-    expect(csv).toContain("Mariana Costa;11900000001;;1;419,70;319,70");
+    expect(csv).toContain("Total a receber dos clientes: R$ 319,70");
+    // Observações toda vazia: coluna opcional sai do arquivo.
+    expect(csv).not.toContain("Observações");
+    expect(csv).toContain("Mariana Costa;11900000001;1;419,70;319,70");
   });
 
   it("vendas: uma linha por item, com saldo da venda a prazo parcial", () => {
@@ -100,10 +178,15 @@ describe("CSVs por tipo", () => {
       new Date(2026, 11, 23),
     );
     const lines = csv.trim().split("\r\n");
-    expect(lines).toHaveLength(3); // cabeçalho + 2 itens
-    expect(lines[1]).toContain("22/12/2026;Mariana Costa;11900000001;A prazo;Parcial;20/01/2027");
-    expect(lines[1]).toContain("Vestido Midi;M;2;149,90;299,80;419,70;100,00;319,70");
-    expect(lines[2]).toContain("Bolsa;;1;119,90;119,90");
+    // Resumo (7 linhas) + linha em branco + cabeçalho + 2 itens.
+    expect(lines).toHaveLength(11);
+    expect(lines[0]).toContain("Vitrine Fácil — Vendas");
+    expect(lines).toContain("Total vendido: R$ 419,70");
+    expect(lines).toContain("Saldo a receber: R$ 319,70");
+    expect(lines[7]).toBe("");
+    expect(lines[9]).toContain("22/12/2026;Mariana Costa;11900000001;A prazo;Parcial;20/01/2027");
+    expect(lines[9]).toContain("Vestido Midi;M;2;149,90;299,80;419,70;100,00;319,70");
+    expect(lines[10]).toContain("Bolsa;;1;119,90;119,90");
   });
 
   it("financeiro com tipo e origem", () => {
@@ -111,6 +194,8 @@ describe("CSVs por tipo", () => {
       { type: "income", description: "Venda", amount: 419.7, date: "2026-12-22", saleId: "v1" },
       { type: "expense", description: "Frete", amount: 60, date: "2026-12-22", saleId: null },
     ]);
+    expect(csv).toContain("Total de entradas: R$ 419,70");
+    expect(csv).toContain("Saldo (entradas − saídas): R$ 359,70");
     expect(csv).toContain("22/12/2026;Entrada;Venda;419,70;Venda");
     expect(csv).toContain("22/12/2026;Saída;Frete;60,00;Manual");
   });
