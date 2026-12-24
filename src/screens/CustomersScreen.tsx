@@ -270,6 +270,7 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
         /* Formulário em modo foco: rola no espaço da lista e a barra
            inferior vira Salvar/Cancelar, sempre alcançável. */
         <ScrollView
+          showsVerticalScrollIndicator={false}
           style={{ flex: 1 }}
           contentContainerStyle={{ paddingBottom: 24 }}
           keyboardShouldPersistTaps="handled"
@@ -331,6 +332,7 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
             itemLabel="clientes"
           />
           <FlatList
+            showsVerticalScrollIndicator={false}
             style={{ flex: 1 }}
             data={customerList.visibleItems}
             keyExtractor={(item) => item.id}

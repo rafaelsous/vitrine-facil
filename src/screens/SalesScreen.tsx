@@ -248,6 +248,7 @@ export function SalesScreen({
         itemLabel="vendas"
       />
       <FlatList
+        showsVerticalScrollIndicator={false}
         ref={listRef}
         // flex: 1: a lista rola no espaço restante e o botão fixo
         // inferior fica no fluxo, sem cobrir vendas.

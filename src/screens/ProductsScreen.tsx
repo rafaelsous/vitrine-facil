@@ -619,6 +619,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
         /* Formulário em modo foco: rola no espaço da lista e a barra
            inferior vira Salvar/Cancelar, sempre alcançável. */
         <ScrollView
+          showsVerticalScrollIndicator={false}
           style={{ flex: 1 }}
           contentContainerStyle={{ paddingBottom: 24 }}
           keyboardShouldPersistTaps="handled"
@@ -820,6 +821,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
             itemLabel="produtos"
           />
           <FlatList
+            showsVerticalScrollIndicator={false}
             style={{ flex: 1 }}
             data={productList.visibleItems}
             keyExtractor={(item) => item.id}
@@ -917,7 +919,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
             <Text className="mb-3 mt-1 text-base" style={{ color: colors.muted }}>
               Informe quantas peças há de cada tamanho. Total: {variantTotal} un.
             </Text>
-            <ScrollView keyboardShouldPersistTaps="handled">
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
               {variationOptions.map((label) => {
                 const quantity = variantQuantities[label] ?? 0;
                 return (

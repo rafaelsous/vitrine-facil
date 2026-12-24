@@ -144,6 +144,7 @@ export function CustomerPickerModal({
           {formOpen ? (
             <>
               <ScrollView
+                showsVerticalScrollIndicator={false}
                 style={{ flex: 1 }}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
@@ -225,6 +226,7 @@ export function CustomerPickerModal({
                   modal que quebrou o formulário de venda (prints de
                   2026-12-23). Paginação 20 em 20 mantida. */}
               <ScrollView
+                showsVerticalScrollIndicator={false}
                 style={{ flex: 1 }}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"

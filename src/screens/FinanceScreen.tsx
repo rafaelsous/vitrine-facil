@@ -421,6 +421,7 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
         /* Formulário em modo foco: rola no espaço da lista e a barra
            inferior vira Salvar/Cancelar, sempre alcançável. */
         <ScrollView
+          showsVerticalScrollIndicator={false}
           style={{ flex: 1 }}
           contentContainerStyle={{ paddingBottom: 24 }}
           keyboardShouldPersistTaps="handled"
@@ -534,6 +535,7 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
             <OfflineHint text="Precisa de conexão para editar ou excluir movimentações" />
           ) : null}
           <FlatList
+            showsVerticalScrollIndicator={false}
             style={{ flex: 1 }}
             data={entryList.visibleItems}
             keyExtractor={(item) => item.id}

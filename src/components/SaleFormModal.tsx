@@ -1144,6 +1144,7 @@ export function SaleFormModal({
             só os itens visíveis são renderizados, carregando mais ao
             rolar perto do fim ou pelo botão "Carregar mais". */}
         <ScrollView
+          showsVerticalScrollIndicator={false}
           style={{ flex: 1 }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
@@ -1278,6 +1279,7 @@ export function SaleFormModal({
               </Pressable>
             </View>
             <ScrollView
+              showsVerticalScrollIndicator={false}
               style={{ flex: 1 }}
               contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
               keyboardShouldPersistTaps="handled"

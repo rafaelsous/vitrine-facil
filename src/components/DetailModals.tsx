@@ -135,6 +135,7 @@ function DetailShell({
           </Pressable>
         </View>
         <ScrollView
+          showsVerticalScrollIndicator={false}
           ref={scrollRef as never}
           style={{ flex: 1, paddingHorizontal: 20 }}
           contentContainerStyle={{ paddingBottom: 32 }}

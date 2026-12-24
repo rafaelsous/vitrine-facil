@@ -82,6 +82,7 @@ export function Screen({
   };
   const content = scroll ? (
     <ScrollView
+      showsVerticalScrollIndicator={false}
       ref={internalScrollRef as never}
       className="px-5"
       style={{ flex: 1, backgroundColor: colors.background }}

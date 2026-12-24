@@ -166,7 +166,11 @@ export function SyncStatusBar() {
               ? "Estes registros estão guardados no aparelho e serão enviados automaticamente."
               : "Você está sem conexão. Estes registros estão guardados no aparelho e serão enviados quando a internet voltar."}
           </Text>
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20 }}>
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={{ paddingHorizontal: 20 }}
+            showsVerticalScrollIndicator={false}
+          >
             {pendingOperations.length === 0 ? (
               <Text className="py-6 text-base" style={{ color: colors.muted }}>
                 Nenhuma pendência. Tudo sincronizado.
