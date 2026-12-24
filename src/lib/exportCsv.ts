@@ -7,11 +7,20 @@
  * sem "R$", para o Excel somar) e datas dd/mm/aaaa. Fotos não vão
  * no CSV (só os dados cadastrais).
  *
- * Cada arquivo abre com um resumo (título, data e totais) em linhas
- * de célula única ANTES do cabeçalho: a usuária vê os totais ao
- * abrir, sem linha de total no rodapé contaminando a soma das
- * colunas na planilha. Depois do resumo vai uma linha em branco e
- * então o cabeçalho com os dados.
+ * Cada arquivo abre com um resumo (título, data e totais) ANTES do
+ * cabeçalho: a usuária vê os totais ao abrir, sem linha de total no
+ * rodapé contaminando a soma das colunas na planilha. Depois do
+ * resumo vai uma linha em branco e então o cabeçalho com os dados.
+ *
+ * Resumo estruturado, nunca texto solto: cada linha dele tem o
+ * mesmo número de células do cabeçalho (rótulo na primeira coluna,
+ * valor na segunda, resto vazio) e toda célula de texto vai entre
+ * aspas. Linha de resumo em célula única, sem ";", confundia a
+ * detecção automática de separador do LibreOffice Calc, que abria
+ * o arquivo separando por espaço/vírgula — título e nomes quebrados
+ * palavra a palavra em colunas, dados incompreensíveis. Com ";"
+ * em todas as linhas e aspas no texto, Excel, Calc e planilha do
+ * celular detectam o separador e cada valor cai na sua coluna.
  */
 import { slugify } from "./format";
 import { summarizeInventoryValue } from "./stock";
@@ -71,22 +80,36 @@ export type ExportFinanceEntry = {
 /** BOM UTF-8: sem ele o Excel pt-BR abre acentos quebrados. */
 export const CSV_BOM = "\uFEFF";
 
-/** Escapa uma célula: aspas quando há ";", aspas ou quebra de linha. */
+/**
+ * Escapa uma célula. Texto sempre entre aspas (espaço, ";" e aspas
+ * dentro do valor nunca viram separador nem quebram a coluna);
+ * número e os formatos de valor/data pt-BR vão sem aspas, para a
+ * planilha reconhecer como número/data e somar.
+ */
 export function csvCell(value: string | number | null | undefined): string {
-  const text = value === null || value === undefined ? "" : String(value);
-  if (/[";\r\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
-  return text;
+  if (value === null || value === undefined || value === "") return "";
+  if (typeof value === "number") return String(value);
+  if (/^-?\d{1,3}(\.\d{3})*,\d{2}$/.test(value) || /^\d{2}\/\d{2}\/\d{4}$/.test(value)) {
+    return value;
+  }
+  return `"${value.replace(/"/g, '""')}"`;
 }
+
+/** Linha do resumo: texto solto (título/observação) ou rótulo+valor. */
+export type CsvSummaryLine = string | [string, string | number];
 
 /**
  * Monta o CSV completo (BOM + resumo + linha em branco + cabeçalho
- * + linhas, CRLF). O resumo é opcional; cada linha dele é célula
- * única, sem valor numérico nas colunas de dados.
+ * + linhas, CRLF). O resumo é opcional; cada linha dele é
+ * preenchida até a largura do cabeçalho (rótulo na primeira
+ * coluna, valor na segunda), para toda linha do arquivo ter o
+ * mesmo número de separadores — é o que faz a detecção automática
+ * do Excel/Calc/celular acertar o ";" (ver topo do arquivo).
  */
 export function buildCsv(
   headers: string[],
   rows: (string | number | null | undefined)[][],
-  summary: string[] = [],
+  summary: CsvSummaryLine[] = [],
   optionalColumns: string[] = [],
 ): string {
   // Coluna opcional toda vazia (cor, código, observações...) só
@@ -102,7 +125,18 @@ export function buildCsv(
     .map(({ index }) => index);
   const keptHeaders = keptIndexes.map((index) => headers[index]);
   const keptRows = rows.map((row) => keptIndexes.map((index) => row[index]));
-  const summaryLines = summary.length > 0 ? [...summary.map(csvCell), ""] : [];
+  const width = keptHeaders.length;
+  const padToWidth = (cells: (string | number)[]) =>
+    [...cells, ...Array.from({ length: Math.max(0, width - cells.length) }, () => "")]
+      .map(csvCell)
+      .join(";");
+  const summaryLines =
+    summary.length > 0
+      ? [
+          ...summary.map((line) => padToWidth(typeof line === "string" ? [line] : line)),
+          padToWidth([]),
+        ]
+      : [];
   const lines = [
     ...summaryLines,
     ...[keptHeaders, ...keptRows].map((row) => row.map(csvCell).join(";")),
@@ -180,14 +214,14 @@ export function csvDate(value?: string | null): string {
 }
 
 /** Título (com a loja) + data do resumo que abre cada arquivo. */
-function summaryTitle(kindLabel: string, today: Date, storeName?: string): string[] {
+function summaryTitle(kindLabel: string, today: Date, storeName?: string): CsvSummaryLine[] {
   const store = storeName?.trim() ? ` da loja ${storeName.trim()}` : "";
-  return [`Vitrine Fácil — ${kindLabel}${store}`, `Exportado em ${csvDate(today.toISOString())}`];
+  return [`Vitrine Fácil — ${kindLabel}${store}`, ["Exportado em", csvDate(today.toISOString())]];
 }
 
 /** Linha de total do resumo, com R$ (é leitura, não coluna somável). */
-function summaryMoney(label: string, value: number): string {
-  return `${label}: R$ ${csvMoney(value)}`;
+function summaryMoney(label: string, value: number): CsvSummaryLine {
+  return [label, `R$ ${csvMoney(value)}`];
 }
 
 /**
@@ -200,10 +234,10 @@ export function productsCsv(
   storeName?: string,
 ): string {
   const inventory = summarizeInventoryValue(products);
-  const summary = [
+  const summary: CsvSummaryLine[] = [
     ...summaryTitle("Produtos", today, storeName),
-    `Produtos cadastrados: ${products.length}`,
-    `Itens em estoque: ${inventory.units}`,
+    ["Produtos cadastrados", products.length],
+    ["Itens em estoque", inventory.units],
     summaryMoney("Total investido em mercadorias (custo × estoque)", inventory.invested),
     summaryMoney("Valor potencial de venda (preço × estoque)", inventory.potentialRevenue),
     ...(inventory.productsWithoutCost > 0
@@ -273,7 +307,7 @@ export function customersCsv(
     ]),
     [
       ...summaryTitle("Clientes", today, storeName),
-      `Clientes cadastrados: ${customers.length}`,
+      ["Clientes cadastrados", customers.length],
       summaryMoney(
         "Total comprado pelos clientes",
         rows.reduce((sum, row) => sum + row.total, 0),
@@ -338,11 +372,14 @@ export function salesCsv(
     rows,
     [
       ...summaryTitle("Vendas", today, storeName),
-      `Vendas registradas: ${sales.length}`,
-      `Itens vendidos: ${sales.reduce(
-        (sum, sale) => sum + sale.items.reduce((items, item) => items + item.quantity, 0),
-        0,
-      )}`,
+      ["Vendas registradas", sales.length],
+      [
+        "Itens vendidos",
+        sales.reduce(
+          (sum, sale) => sum + sale.items.reduce((items, item) => items + item.quantity, 0),
+          0,
+        ),
+      ] as [string, number],
       summaryMoney(
         "Total vendido",
         sales.reduce((sum, sale) => sum + sale.total, 0),
@@ -382,7 +419,7 @@ export function financeCsv(
     ]),
     [
       ...summaryTitle("Financeiro", today, storeName),
-      `Lançamentos: ${entries.length}`,
+      ["Lançamentos", entries.length],
       summaryMoney("Total de entradas", income),
       summaryMoney("Total de saídas", expenses),
       summaryMoney("Saldo (entradas − saídas)", income - expenses),

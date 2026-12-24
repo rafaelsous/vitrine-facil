@@ -123,9 +123,9 @@ describe("código de barras", () => {
       })),
     );
     expect(csv).toContain("Código de barras");
-    expect(csv).toContain("P;VF000010");
+    expect(csv).toContain('"P";"VF000010"');
     // Variação sem código próprio herda o código do produto na planilha.
-    expect(csv).toContain("M;7891000315507");
+    expect(csv).toContain('"M";"7891000315507"');
     expect(csv).toContain("VF000002");
   });
 });

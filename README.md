@@ -38,7 +38,7 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
 
 * **Conta e lojas**: cadastro e login com e-mail e senha, recuperação de
   senha, múltiplas lojas vinculadas ao mesmo usuário, logo da loja
-  (opcional, com recorte quadrado) e tema dinâmico: por padrão acompanha o tema do dispositivo (claro/escuro, reagindo à troca no sistema), e na aba Conta, na seção Aparência, um botão único alterna entre claro, escuro e automático (ícone de sol, lua ou contraste, mostrando o estado atual). A aba Conta é organizada em seções: Conta, Aparência, Lojas vinculadas, Catálogo por link e Exportar dados da loja — as duas últimas recolhíveis pelo título e ocultas por padrão, para não ocupar a tela de quem só passou pela Conta.
+  (opcional, com recorte quadrado) e tema dinâmico: por padrão acompanha o tema do dispositivo (claro/escuro, reagindo à troca no sistema), e na aba Conta, na seção Aparência, um botão único alterna entre claro, escuro e automático (ícone de sol, lua ou contraste, mostrando o estado atual). A aba Conta é organizada em seções: Conta, Aparência, Lojas vinculadas, Catálogo por link, Exportar dados da loja e Ajuda — as duas últimas recolhíveis pelo título e ocultas por padrão, para não ocupar a tela de quem só passou pela Conta.
 * **Início**: saldo do mês (entradas − saídas), com **olho no cabeçalho
   para ocultar os valores monetários** da tela (saldo, entradas/saídas,
   total a receber e investido/potencial viram `R$ ••••`; a preferência
@@ -209,11 +209,16 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
   os totais do tipo (produtos: total investido em mercadorias e valor
   potencial de venda; clientes: total comprado e a receber; vendas:
   total vendido, recebido e saldo a receber; financeiro: entradas,
-  saídas e saldo) — em linhas de célula única antes do cabeçalho,
-  separadas por uma linha em branco, para os totais não contaminarem
-  a soma das colunas. Coluna opcional toda vazia (cor, código de
-  barras, observações...) sai do arquivo. O formato abre direto no
-  Excel pt-BR, no computador e no celular: separador `;`, linhas
+  saídas e saldo) — antes do cabeçalho, separadas por uma linha em
+  branco, para os totais não contaminarem a soma das colunas. O
+  resumo é estruturado (rótulo na primeira coluna, valor na segunda,
+  largura igual à do cabeçalho) e toda célula de texto vai entre
+  aspas: resumo em célula única, sem `;`, confundia a detecção
+  automática de separador do LibreOffice Calc, que abria o arquivo
+  separando por espaço e quebrava título e nomes palavra a palavra.
+  Coluna opcional toda vazia (cor, código de barras, observações...)
+  sai do arquivo. O formato abre direto no Excel pt-BR, no
+  LibreOffice e no celular: separador `;` em todas as linhas, linhas
   CRLF, valores como número pt-BR (`1.234,56`, sem `R$`, para a
   planilha somar) e datas dd/mm/aaaa. Os bytes são gravados exatos
   via base64 começando com o BOM UTF-8 (EF BB BF): gravar a string
@@ -222,6 +227,18 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
   dados da loja ativa; as **fotos dos produtos não vão no CSV**. É uma
   cópia para consulta/conferência — não é o backup do banco (ver
   "Backup semanal do Supabase").
+* **Tour guiado por tela**: conta nova vê, na primeira visita a cada
+  aba, no máximo 4 dicas curtas daquela tela (destaque com anel no
+  elemento real; sem elemento visível, cartão central), sempre com
+  Pular e "Pular tudo" no primeiro passo. Conta existente na
+  atualização é marcada como vista em silêncio — ninguém que já usa
+  é interrompido; o cadastro grava o registro do tour e quem entra
+  sem registro é conta anterior a ele. Marcas só no aparelho, por
+  usuário (`vitrine-facil-tour-v1-<userId>`, sem migration); trocar
+  de aparelho reapresenta uma vez. Nunca aparece sobre formulário,
+  modal, teclado ou carregamento, e funciona offline. Revisitar em
+  Conta → Ajuda → "Rever o tour das telas". Componente próprio
+  (`TourOverlay`), sem biblioteca de tour.
 * **Local-first transparente (Fase 3b estendida)**: toda criação e
   edição salva **primeiro no aparelho** e sincroniza em segundo plano
   imediatamente — mesmo online, a tela não espera a ida e volta ao
