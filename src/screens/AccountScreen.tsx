@@ -37,13 +37,14 @@ import { useApp } from "../store/AppStore";
 import { errorMessage, notifyError, notifySuccess, notifyWarning } from "../lib/toast";
 import {
   customersCsv,
+  exportBundleFileName,
   exportFileName,
   financeCsv,
   productsCsv,
   salesCsv,
   type ExportKind,
 } from "../lib/exportCsv";
-import { shareCsvFile } from "../lib/shareExport";
+import { shareCsvBundle, shareCsvFile } from "../lib/shareExport";
 import { confirmAction } from "../lib/confirm";
 import {
   nextThemePreference,
@@ -71,13 +72,18 @@ function SectionTitle({ children, colors }: Readonly<{ children: string; colors:
   );
 }
 
-/** Linha tocável compacta: ícone em círculo, rótulo, detalhe e ação. */
+/**
+ * Linha de exportação: tocar na linha marca/desmarca o tipo para o
+ * ZIP; o botão de baixar à direita exporta só aquele CSV.
+ */
 function SettingRow({
   icon: Icon,
   label,
   detail,
   accessibilityLabel,
   onPress,
+  selected,
+  onToggle,
   disabled = false,
   busy = false,
   last = false,
@@ -88,42 +94,209 @@ function SettingRow({
   detail: string;
   accessibilityLabel: string;
   onPress: () => void;
+  selected: boolean;
+  onToggle: () => void;
   disabled?: boolean;
   busy?: boolean;
   last?: boolean;
   colors: ThemeColors;
 }>) {
+  const unavailable = disabled || busy;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled: disabled || busy, busy }}
-      disabled={disabled || busy}
-      onPress={onPress}
-      android_ripple={{ color: colors.selectedSurface }}
-      className="min-h-[64px] flex-row items-center gap-3 py-3"
+    <View
+      className="min-h-[64px] flex-row items-center gap-2 py-3"
       style={last ? undefined : { borderBottomColor: colors.border, borderBottomWidth: 1 }}
     >
-      <View
-        className="h-11 w-11 items-center justify-center rounded-full"
-        style={{ backgroundColor: colors.selectedSurface }}
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityLabel={`Selecionar ${label.toLowerCase()} para exportar junto`}
+        accessibilityState={{ checked: selected, disabled: unavailable }}
+        disabled={unavailable}
+        onPress={onToggle}
+        android_ripple={{ color: colors.selectedSurface }}
+        className="min-h-[56px] flex-1 flex-row items-center gap-3"
       >
-        <Icon color={colors.primaryText} size={22} />
-      </View>
-      <View className="flex-1">
-        <Text className="text-base font-semibold" style={{ color: colors.text }}>
-          {label}
+        <View
+          className="h-7 w-7 items-center justify-center rounded-md"
+          style={{
+            backgroundColor: selected ? colors.primary : colors.surface,
+            borderColor: selected ? colors.primary : colors.inputBorder,
+            borderWidth: 2,
+          }}
+        >
+          {selected ? <Check color={colors.onPrimary} size={18} /> : null}
+        </View>
+        <View
+          className="h-11 w-11 items-center justify-center rounded-full"
+          style={{ backgroundColor: colors.selectedSurface }}
+        >
+          <Icon color={colors.primaryText} size={22} />
+        </View>
+        <View className="flex-1">
+          <Text className="text-base font-semibold" style={{ color: colors.text }}>
+            {label}
+          </Text>
+          <Text className="mt-0.5 text-sm" style={{ color: colors.muted }}>
+            {detail}
+          </Text>
+        </View>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityHint="Exporta só este arquivo CSV"
+        accessibilityState={{ disabled: unavailable, busy }}
+        disabled={unavailable}
+        onPress={onPress}
+        android_ripple={{ color: colors.selectedSurface }}
+        className="h-12 w-12 items-center justify-center rounded-full"
+      >
+        {busy ? (
+          <ActivityIndicator color={colors.primaryText} size="small" />
+        ) : (
+          <Download color={colors.muted} size={20} />
+        )}
+      </Pressable>
+    </View>
+  );
+}
+
+/**
+ * Exportação da loja ativa: individual pelo botão de baixar da
+ * linha; vários de uma vez vão num ZIP montado no aparelho (sem
+ * rede: funciona offline, com os dados locais já sincronizados ou
+ * pendentes). Só a loja ativa entra.
+ */
+function ExportDataSection({
+  colors,
+  onBusyChange,
+}: Readonly<{ colors: ThemeColors; onBusyChange: (busy: boolean) => void }>) {
+  const { currentStore, products, sales, entries, customers } = useApp();
+  const [exporting, setExporting] = useState<ExportKind | "selecionados" | "todos" | null>(null);
+  const [selectedExports, setSelectedExports] = useState<ExportKind[]>([
+    "produtos",
+    "clientes",
+    "vendas",
+    "financeiro",
+  ]);
+
+  if (!currentStore) return null;
+
+  const csvContent = (kind: ExportKind, today: Date) =>
+    ({
+      produtos: () => productsCsv(products, today, currentStore.name),
+      clientes: () => customersCsv(customers, sales, today, currentStore.name),
+      vendas: () => salesCsv(sales, products, customers, today, currentStore.name),
+      financeiro: () => financeCsv(entries, today, currentStore.name),
+    })[kind]();
+
+  const runExport = async (
+    mode: ExportKind | "selecionados" | "todos",
+    action: () => Promise<void>,
+  ) => {
+    if (exporting) return;
+    setExporting(mode);
+    onBusyChange(true);
+    try {
+      await action();
+    } catch (error) {
+      notifyError(errorMessage(error, "Não foi possível exportar os dados."));
+    } finally {
+      setExporting(null);
+      onBusyChange(false);
+    }
+  };
+
+  const exportData = (kind: ExportKind) =>
+    runExport(kind, () =>
+      shareCsvFile(exportFileName(kind, currentStore.name), csvContent(kind, new Date())),
+    );
+
+  const exportBundle = (kinds: ExportKind[], mode: "selecionados" | "todos") => {
+    if (kinds.length === 0) return Promise.resolve();
+    const today = new Date();
+    return runExport(mode, () =>
+      shareCsvBundle(
+        exportBundleFileName(currentStore.name, today),
+        kinds.map((kind) => ({
+          name: exportFileName(kind, currentStore.name, today),
+          content: csvContent(kind, today),
+        })),
+      ),
+    );
+  };
+
+  const toggleExportKind = (kind: ExportKind) =>
+    setSelectedExports((current) =>
+      current.includes(kind) ? current.filter((item) => item !== kind) : [...current, kind],
+    );
+
+  const exportRows: { kind: ExportKind; icon: LucideIcon; label: string; count: number }[] = [
+    { kind: "produtos", icon: Package, label: "Produtos", count: products.length },
+    { kind: "clientes", icon: Users, label: "Clientes", count: customers.length },
+    { kind: "vendas", icon: Receipt, label: "Vendas", count: sales.length },
+    { kind: "financeiro", icon: Wallet, label: "Financeiro", count: entries.length },
+  ];
+  const selectedKinds = exportRows
+    .map((row) => row.kind)
+    .filter((kind) => selectedExports.includes(kind));
+  const selectedLabel = selectedExports.length === 1 ? "tipo selecionado" : "tipos selecionados";
+  const selectionSummary =
+    selectedExports.length === 0
+      ? "Nenhum tipo selecionado. Toque num tipo para selecionar."
+      : `${selectedExports.length} ${selectedLabel} para o ZIP.`;
+
+  return (
+    <CollapsibleSection title="Exportar dados da loja" summary="CSV da loja ativa">
+      <Card>
+        <Text className="text-base" style={{ color: colors.muted }}>
+          Planilhas CSV da loja ativa ({currentStore.name}) para enviar por WhatsApp, e-mail ou
+          salvar onde quiser. Toque num tipo para selecionar vários e baixar juntos num arquivo ZIP,
+          ou use o botão de baixar para exportar um só. As fotos dos produtos não vão nos arquivos.
         </Text>
-        <Text className="mt-0.5 text-sm" style={{ color: colors.muted }}>
-          {detail}
+        <View className="mt-2">
+          {exportRows.map((row, index) => (
+            <SettingRow
+              key={row.kind}
+              icon={row.icon}
+              label={row.label}
+              detail={`${row.count} ${row.count === 1 ? "registro" : "registros"} · CSV`}
+              accessibilityLabel={`Exportar ${row.label.toLowerCase()}, ${row.count} ${row.count === 1 ? "registro" : "registros"}`}
+              selected={selectedExports.includes(row.kind)}
+              onToggle={() => toggleExportKind(row.kind)}
+              busy={exporting === row.kind}
+              disabled={exporting !== null && exporting !== row.kind}
+              last={index === exportRows.length - 1}
+              onPress={() => void exportData(row.kind)}
+              colors={colors}
+            />
+          ))}
+        </View>
+        <Text className="mb-3 mt-1 text-sm" style={{ color: colors.muted }}>
+          {selectionSummary}
         </Text>
-      </View>
-      {busy ? (
-        <ActivityIndicator color={colors.primaryText} size="small" />
-      ) : (
-        <Download color={colors.muted} size={20} />
-      )}
-    </Pressable>
+        <ActionButtonPair
+          primary={{
+            label: "Exportar selecionados",
+            accessibilityLabel: `Exportar ${selectedExports.length} ${selectedLabel} em um arquivo ZIP`,
+            onPress: () => void exportBundle(selectedKinds, "selecionados"),
+            disabled: selectedExports.length === 0 || exporting !== null,
+            loading: exporting === "selecionados",
+          }}
+          secondary={{
+            label: "Exportar todos",
+            accessibilityLabel: "Exportar todos os tipos em um arquivo ZIP",
+            onPress: () =>
+              void exportBundle(
+                exportRows.map((row) => row.kind),
+                "todos",
+              ),
+            disabled: exporting !== null,
+            loading: exporting === "todos",
+          }}
+        />
+      </Card>
+    </CollapsibleSection>
   );
 }
 
@@ -132,10 +305,6 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
     currentUser,
     currentStore,
     stores,
-    products,
-    sales,
-    entries,
-    customers,
     addStore,
     updateStoreName,
     updateStoreLogo,
@@ -155,33 +324,11 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
   const [editingStoreId, setEditingStoreId] = useState<string>();
   const [logoUri, setLogoUri] = useState<string>();
   const [nameError, setNameError] = useState<string>();
-  const [exporting, setExporting] = useState<ExportKind | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
   const tour = useScreenTour("conta", {
     navigation,
-    blocked: open || exporting !== null,
+    blocked: open || exportBusy,
   });
-
-  // Um arquivo por tipo: a folha do sistema compartilha um arquivo por
-  // vez, e CSV separado abre direto em planilha sem misturar assuntos.
-  // Só a loja ativa entra (products/sales/entries/customers já são dela).
-  const exportData = async (kind: ExportKind) => {
-    if (!currentStore || exporting) return;
-    const today = new Date();
-    const content = {
-      produtos: () => productsCsv(products, today, currentStore.name),
-      clientes: () => customersCsv(customers, sales, today, currentStore.name),
-      vendas: () => salesCsv(sales, products, customers, today, currentStore.name),
-      financeiro: () => financeCsv(entries, today, currentStore.name),
-    }[kind]();
-    setExporting(kind);
-    try {
-      await shareCsvFile(exportFileName(kind, currentStore.name), content);
-    } catch (error) {
-      notifyError(errorMessage(error, "Não foi possível exportar os dados."));
-    } finally {
-      setExporting(null);
-    }
-  };
 
   const scrollToForm = () => setScrollToTopSignal((signal) => signal + 1);
 
@@ -268,18 +415,6 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
   }
   const ThemeIcon = THEME_ICON[themePreference];
   const nextTheme = nextThemePreference(themePreference);
-
-  const exportRows: {
-    kind: ExportKind;
-    icon: LucideIcon;
-    label: string;
-    count: number;
-  }[] = [
-    { kind: "produtos", icon: Package, label: "Produtos", count: products.length },
-    { kind: "clientes", icon: Users, label: "Clientes", count: customers.length },
-    { kind: "vendas", icon: Receipt, label: "Vendas", count: sales.length },
-    { kind: "financeiro", icon: Wallet, label: "Financeiro", count: entries.length },
-  ];
 
   return (
     <Screen scroll scrollToTopSignal={scrollToTopSignal}>
@@ -466,30 +601,7 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
 
       {currentStore ? (
         <TourTarget tour={tour} step={2} style={{ marginTop: 24 }}>
-          <CollapsibleSection title="Exportar dados da loja" summary="CSV da loja ativa">
-            <Card>
-              <Text className="text-base" style={{ color: colors.muted }}>
-                Planilha CSV da loja ativa ({currentStore.name}) para enviar por WhatsApp, e-mail ou
-                salvar onde quiser. As fotos dos produtos não vão no arquivo.
-              </Text>
-              <View className="mt-2">
-                {exportRows.map((row, index) => (
-                  <SettingRow
-                    key={row.kind}
-                    icon={row.icon}
-                    label={row.label}
-                    detail={`${row.count} ${row.count === 1 ? "registro" : "registros"} · CSV`}
-                    accessibilityLabel={`Exportar ${row.label.toLowerCase()}, ${row.count} ${row.count === 1 ? "registro" : "registros"}`}
-                    busy={exporting === row.kind}
-                    disabled={exporting !== null && exporting !== row.kind}
-                    last={index === exportRows.length - 1}
-                    onPress={() => void exportData(row.kind)}
-                    colors={colors}
-                  />
-                ))}
-              </View>
-            </Card>
-          </CollapsibleSection>
+          <ExportDataSection colors={colors} onBusyChange={setExportBusy} />
         </TourTarget>
       ) : null}
 

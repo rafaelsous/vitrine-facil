@@ -203,8 +203,12 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
   a Play, `expo-camera` entra no próximo build como dependência nativa.
 * **Exportar dados**: na aba Conta, na seção recolhível "Exportar dados da loja" (oculta por padrão; tocar no título exibe), linhas compactas (ícone, nome e contagem de registros) para exportar **produtos,
   clientes, vendas (uma linha por item) e financeiro** — produtos vão uma linha por variação, com a coluna do código de barras da loja ativa
-  em CSV (um arquivo por tipo, pela folha de compartilhamento do
-  sistema — WhatsApp, e-mail, Drive etc.). Cada arquivo abre com um
+  em CSV, pela folha de compartilhamento do sistema (WhatsApp,
+  e-mail, Drive etc.). O botão de baixar de cada linha exporta um
+  tipo só; tocar nos tipos seleciona vários e **Exportar
+  selecionados** (ou **Exportar todos**) baixa os CSVs juntos num
+  arquivo ZIP montado no aparelho, sem biblioteca nativa e sem
+  rede — funciona offline e no Expo Go. Cada arquivo abre com um
   **resumo no topo** — título com o nome da loja, data da exportação e
   os totais do tipo (produtos: total investido em mercadorias e valor
   potencial de venda; clientes: total comprado e a receber; vendas:

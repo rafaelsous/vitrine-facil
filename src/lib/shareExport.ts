@@ -21,6 +21,7 @@ import { AppState } from "react-native";
 
 import { loadNativeShare } from "./nativeShare";
 import { csvToUtf8Base64 } from "./exportCsv";
+import { createZipBase64, type ZipTextFile } from "./zipArchive";
 
 /** Tempo máximo para gerar o PDF / gravar o CSV antes de desistir. */
 export const GENERATE_TIMEOUT_MS = 20_000;
@@ -185,6 +186,30 @@ export async function shareCsvFile(fileName: string, content: string): Promise<v
   } catch (error) {
     console.warn("Falha ao exportar CSV:", error);
     if (isUserFacing(error)) throw error;
+    throw new Error("Não foi possível gerar o arquivo de exportação. Tente novamente.");
+  }
+}
+
+/** Grava vários CSVs num ZIP no cache e compartilha de uma vez. */
+export async function shareCsvBundle(fileName: string, files: ZipTextFile[]): Promise<void> {
+  try {
+    if (!FileSystem.cacheDirectory) throw new Error("cache indisponível");
+    const uri = `${FileSystem.cacheDirectory}${fileName}`;
+    // ZIP montado localmente, sem rede e sem biblioteca nativa:
+    // funciona offline e no Expo Go, com os bytes de cada CSV
+    // preservados (BOM UTF-8 incluído).
+    await withTimeout(
+      FileSystem.writeAsStringAsync(uri, createZipBase64(files), {
+        encoding: FileSystem.EncodingType.Base64,
+      }),
+      GENERATE_TIMEOUT_MS,
+      "A geração do arquivo de exportação demorou demais. Tente novamente.",
+    );
+    await shareFile(uri, "application/zip", "public.zip-archive", "Exportar dados");
+  } catch (error) {
+    console.warn("Falha ao exportar CSVs em ZIP:", error);
+    if (isUserFacing(error)) throw error;
+    if (error instanceof Error && error.message.startsWith("Selecione pelo menos")) throw error;
     throw new Error("Não foi possível gerar o arquivo de exportação. Tente novamente.");
   }
 }

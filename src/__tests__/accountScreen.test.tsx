@@ -4,6 +4,9 @@ import { AccountScreen } from "../screens/AccountScreen";
 
 const mockSetThemePreference = jest.fn();
 const mockShareCsvFile = jest.fn(async (_fileName: string, _content: string) => undefined);
+const mockShareCsvBundle = jest.fn(
+  async (_fileName: string, _files: { name: string; content: string }[]) => undefined,
+);
 let mockThemePreference: "system" | "light" | "dark" = "system";
 
 jest.mock("../store/AppStore", () => ({
@@ -35,7 +38,10 @@ jest.mock("../store/AppStore", () => ({
       },
     ],
     sales: [],
-    entries: [{ id: "e1" }, { id: "e2" }],
+    entries: [
+      { id: "e1", type: "income", description: "Venda", amount: 100, date: "2026-12-24" },
+      { id: "e2", type: "expense", description: "Frete", amount: 20, date: "2026-12-24" },
+    ],
     customers: [],
     addStore: jest.fn(),
     updateStoreName: jest.fn(),
@@ -51,6 +57,8 @@ jest.mock("../store/AppStore", () => ({
 
 jest.mock("../lib/shareExport", () => ({
   shareCsvFile: (fileName: string, content: string) => mockShareCsvFile(fileName, content),
+  shareCsvBundle: (fileName: string, files: { name: string; content: string }[]) =>
+    mockShareCsvBundle(fileName, files),
 }));
 
 afterEach(async () => {
@@ -105,6 +113,37 @@ describe("aba Conta reorganizada", () => {
     fireEvent.press(screen.getByLabelText("Exportar produtos, 1 registro"));
     expect(mockShareCsvFile).toHaveBeenCalledTimes(1);
     expect(mockShareCsvFile.mock.calls[0][0]).toContain("produtos");
+  });
+
+  it("seleciona tipos e exporta vários ou todos num ZIP", async () => {
+    await render(<AccountScreen />);
+    await fireEvent.press(
+      screen.getByLabelText("Exportar dados da loja. Toque para exibir as opções."),
+    );
+    // Começa com os quatro selecionados; desmarca clientes e financeiro.
+    expect(screen.getByText("4 tipos selecionados para o ZIP.")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Selecionar clientes para exportar junto"));
+    await fireEvent.press(screen.getByLabelText("Selecionar financeiro para exportar junto"));
+    expect(screen.getByText("2 tipos selecionados para o ZIP.")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Exportar 2 tipos selecionados em um arquivo ZIP"));
+    expect(mockShareCsvBundle).toHaveBeenCalledTimes(1);
+    expect(mockShareCsvBundle.mock.calls[0][0]).toContain("dados");
+    expect(mockShareCsvBundle.mock.calls[0][0]).toContain(".zip");
+    expect(mockShareCsvBundle.mock.calls[0][1].map((file) => file.name)).toEqual([
+      expect.stringContaining("produtos"),
+      expect.stringContaining("vendas"),
+    ]);
+  });
+
+  it("exporta todos os tipos num ZIP", async () => {
+    await render(<AccountScreen />);
+    await fireEvent.press(
+      screen.getByLabelText("Exportar dados da loja. Toque para exibir as opções."),
+    );
+    await fireEvent.press(screen.getByLabelText("Exportar todos os tipos em um arquivo ZIP"));
+    expect(mockShareCsvBundle).toHaveBeenCalledTimes(1);
+    expect(mockShareCsvBundle.mock.calls[0][1]).toHaveLength(4);
   });
 
   it("catálogo vem recolhido e expande pelo título", async () => {

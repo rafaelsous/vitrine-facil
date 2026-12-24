@@ -158,8 +158,8 @@ const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
  * acento vai em UTF-8, sem depender de como o gravador nativo
  * trata a string. Teste em exportCsv.test.ts confere os bytes.
  */
-export function csvToUtf8Base64(content: string): string {
-  const text = content.startsWith(CSV_BOM) ? content : `${CSV_BOM}${content}`;
+/** Codifica texto em bytes UTF-8 (sem depender de TextEncoder). */
+export function utf8Bytes(text: string): number[] {
   const bytes: number[] = [];
   for (const char of text) {
     const code = char.codePointAt(0) ?? 0;
@@ -178,6 +178,11 @@ export function csvToUtf8Base64(content: string): string {
       );
     }
   }
+  return bytes;
+}
+
+/** Codifica bytes em base64 para gravação exata via expo-file-system. */
+export function bytesToBase64(bytes: number[]): string {
   let base64 = "";
   for (let index = 0; index < bytes.length; index += 3) {
     const [first, second, third] = bytes.slice(index, index + 3);
@@ -188,6 +193,11 @@ export function csvToUtf8Base64(content: string): string {
     base64 += third === undefined ? "=" : BASE64_ALPHABET[third & 0x3f];
   }
   return base64;
+}
+
+export function csvToUtf8Base64(content: string): string {
+  const text = content.startsWith(CSV_BOM) ? content : `${CSV_BOM}${content}`;
+  return bytesToBase64(utf8Bytes(text));
 }
 
 /** Valor monetário como número pt-BR ("1.234,56"), sem símbolo. */
@@ -437,4 +447,14 @@ export function exportFileName(kind: ExportKind, storeName: string, today = new 
   const date = `${today.getFullYear()}-${month}-${day}`;
   const storePart = slug ? `-${slug}` : "";
   return `vitrine-facil${storePart}-${kind}-${date}.csv`;
+}
+
+/** Nome do ZIP com vários CSVs: vitrine-facil-<loja>-dados-<aaaa-mm-dd>.zip */
+export function exportBundleFileName(storeName: string, today = new Date()): string {
+  const slug = slugify(storeName);
+  const day = String(today.getDate()).padStart(2, "0");
+  const month = String(today.getMonth() + 1).padStart(2, "0");
+  const date = `${today.getFullYear()}-${month}-${day}`;
+  const storePart = slug ? `-${slug}` : "";
+  return `vitrine-facil${storePart}-dados-${date}.zip`;
 }

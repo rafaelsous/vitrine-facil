@@ -9,6 +9,7 @@ import {
   GENERATE_TIMEOUT_MS,
   SHARE_OPEN_TIMEOUT_MS,
   SHARE_RETURN_GRACE_MS,
+  shareCsvBundle,
   shareCsvFile,
   shareReceiptPdf,
 } from "../lib/shareExport";
@@ -134,6 +135,44 @@ describe("shareCsvFile", () => {
     );
     await jest.advanceTimersByTimeAsync(GENERATE_TIMEOUT_MS);
     await expectation;
+    expect(shareMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("shareCsvBundle", () => {
+  it("grava ZIP com os CSVs e compartilha como application/zip", async () => {
+    await shareCsvBundle("dados.zip", [
+      { name: "produtos.csv", content: "\uFEFFProduto\r\nCalça\r\n" },
+      { name: "vendas.csv", content: "\uFEFFVenda\r\n1\r\n" },
+    ]);
+    const [uri, written, options] = writeMock.mock.calls[0];
+    expect(uri).toBe("file:///cache/dados.zip");
+    expect(options).toEqual({ encoding: "base64" });
+    const NodeBuffer = (
+      globalThis as unknown as {
+        Buffer: {
+          from: (
+            value: string,
+            encoding: string,
+          ) => { toString: (enc: string) => string; readUInt32LE: (offset: number) => number };
+        };
+      }
+    ).Buffer;
+    const bytes = NodeBuffer.from(written as string, "base64");
+    expect(bytes.readUInt32LE(0)).toBe(0x04034b50);
+    expect(bytes.toString("utf8")).toContain("produtos.csv");
+    expect(bytes.toString("utf8")).toContain("vendas.csv");
+    expect(bytes.toString("utf8")).toContain("Calça");
+    expect(shareMock).toHaveBeenCalledWith(
+      "file:///cache/dados.zip",
+      expect.objectContaining({ mimeType: "application/zip" }),
+    );
+  });
+
+  it("pacote vazio avisa em português sem abrir compartilhamento", async () => {
+    await expect(shareCsvBundle("dados.zip", [])).rejects.toThrow(
+      "Selecione pelo menos um tipo para exportar.",
+    );
     expect(shareMock).not.toHaveBeenCalled();
   });
 });
