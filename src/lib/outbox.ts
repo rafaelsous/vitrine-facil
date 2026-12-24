@@ -1,19 +1,42 @@
 /**
- * Fila de sincronização offline (Fase 3b).
+ * Fila de sincronização local-first (Fase 3b + transparência).
  *
- * Toda mutação registrada sem conexão vira uma operação persistente
- * (SQLite, ver outboxDb.ts) e é aplicada na cópia local na hora.
- * Quando a conexão volta, as operações são enviadas em ordem (FIFO
- * por loja, respeitando dependência) e só saem da fila quando o
- * servidor confirma — ou quando a usuária descarta um conflito
- * sabendo o que perde. Nada é descartado sozinho.
+ * Toda criação/edição salva primeiro no aparelho: vira uma operação
+ * persistente (SQLite, ver outboxDb.ts), é aplicada na cópia local na
+ * hora e sincroniza em segundo plano imediatamente quando há conexão
+ * — mesmo online, a tela não espera a ida e volta ao servidor.
+ * Edição/exclusão só começam online (restrição aprovada); criações do
+ * escopo offline seguem funcionando sem conexão. As operações são
+ * enviadas em ordem (FIFO por loja, respeitando dependência) e só
+ * saem da fila quando o servidor confirma — ou quando a usuária
+ * descarta um conflito sabendo o que perde. Nada é descartado sozinho.
+ *
+ * Transparência: se sincronizar rápido, selo e faixa de pendente não
+ * aparecem. Eles só surgem quando a pendência é real para a usuária:
+ * offline, falha de envio, conflito ou demora além do limiar abaixo.
  *
  * Este módulo é a lógica pura (tipos, backoff, classificação de erro,
- * ordem de envio); o armazenamento e o envio em si ficam no AppStore
- * e no adaptador SQLite, para a lógica ser testável sem aparelho.
+ * ordem de envio, visibilidade); o armazenamento e o envio em si
+ * ficam no AppStore e no adaptador SQLite, para a lógica ser
+ * testável sem aparelho.
  */
 
-export type OutboxOperationType = "sale" | "customer" | "sale_payment" | "finance_entry";
+export type OutboxOperationType =
+  | "sale"
+  | "customer"
+  | "sale_payment"
+  | "finance_entry"
+  | "product"
+  | "product_delete"
+  | "customer_update"
+  | "customer_delete"
+  | "sale_update"
+  | "sale_delete"
+  | "finance_entry_update"
+  | "finance_entry_delete"
+  | "store_name"
+  | "store_logo"
+  | "catalog_settings";
 
 export type OutboxStatus = "pending" | "syncing" | "conflict";
 
@@ -26,7 +49,7 @@ export type OutboxOperation = {
   /** JSON completo do que será enviado ao servidor. */
   payload: Record<string, unknown>;
   /** Operação que precisa sincronizar antes (ex.: cliente da venda). */
-  dependsOn?: string | null;
+  dependsOn?: string | string[] | null;
   status: OutboxStatus;
   attempts: number;
   /** Epoch ms da próxima tentativa automática (backoff). */
@@ -47,7 +70,90 @@ export function outboxOperationLabel(type: OutboxOperationType): string {
       return "Pagamento a prazo";
     case "finance_entry":
       return "Movimentação";
+    case "product":
+      return "Produto";
+    case "product_delete":
+      return "Excluir produto";
+    case "customer_update":
+      return "Editar cliente";
+    case "customer_delete":
+      return "Excluir cliente";
+    case "sale_update":
+      return "Editar venda";
+    case "sale_delete":
+      return "Excluir venda";
+    case "finance_entry_update":
+      return "Editar movimentação";
+    case "finance_entry_delete":
+      return "Excluir movimentação";
+    case "store_name":
+      return "Nome da loja";
+    case "store_logo":
+      return "Logo da loja";
+    case "catalog_settings":
+      return "Catálogo";
   }
+}
+
+/**
+ * Limiar de transparência: sincronização que confirma antes disso
+ * não mostra selo nem faixa — para a usuária, salvou e pronto.
+ * Passou do limiar (rede lenta, servidor demorando), a pendência
+ * aparece, porque agora existe algo que ela precisa saber.
+ */
+export const PENDING_VISIBILITY_THRESHOLD_MS = 8_000;
+
+/**
+ * A pendência deve aparecer (selo/faixa)? Offline, conflito e falha
+ * de envio aparecem na hora; online e sem falha, só depois do limiar.
+ * O bloqueio de logout NÃO usa isto: pendência real bloqueia sempre,
+ * mesmo invisível (ver pendingCount).
+ */
+export function isOperationVisible(
+  operation: OutboxOperation,
+  now: number,
+  isOnline: boolean,
+): boolean {
+  if (!isOnline) return true;
+  if (operation.status === "conflict") return true;
+  if (operation.attempts > 0) return true;
+  return now - operation.createdAt >= PENDING_VISIBILITY_THRESHOLD_MS;
+}
+
+/** Operações visíveis agora (selo, faixa e lista de pendências). */
+export function visibleOperations(
+  operations: OutboxOperation[],
+  now: number,
+  isOnline: boolean,
+): OutboxOperation[] {
+  return operations.filter((operation) => isOperationVisible(operation, now, isOnline));
+}
+
+/** Contagem que a faixa mostra: só pendência visível. */
+export function visiblePendingCount(
+  operations: OutboxOperation[],
+  now: number,
+  isOnline: boolean,
+): number {
+  return visibleOperations(operations, now, isOnline).length;
+}
+
+/**
+ * Instante em que a próxima operação invisível cruza o limiar, para a
+ * UI agendar um único redesenho em vez de ficar em polling.
+ */
+export function nextVisibilityAt(
+  operations: OutboxOperation[],
+  now: number,
+  isOnline: boolean,
+): number | undefined {
+  if (!isOnline) return undefined;
+  const future = operations
+    .filter((operation) => !isOperationVisible(operation, now, isOnline))
+    .map((operation) => operation.createdAt + PENDING_VISIBILITY_THRESHOLD_MS)
+    .filter((at) => at > now)
+    .sort((a, b) => a - b);
+  return future[0];
 }
 
 /**
@@ -113,6 +219,12 @@ export function isMissingOfflineSchema(error: unknown): boolean {
   );
 }
 
+/** Dependências normalizadas (string antiga ou lista nova). */
+export function operationDependencies(operation: OutboxOperation): string[] {
+  if (!operation.dependsOn) return [];
+  return Array.isArray(operation.dependsOn) ? operation.dependsOn : [operation.dependsOn];
+}
+
 /**
  * Próxima operação enviável: a mais antiga pendente cuja dependência
  * já saiu da fila (sincronizou) e cujo backoff já venceu. Conflito
@@ -124,17 +236,18 @@ export function nextSendableOperation(
   now: number,
 ): OutboxOperation | undefined {
   const idsInQueue = new Set(operations.map((operation) => operation.id));
+  const dependenciesOf = operationDependencies;
   return [...operations]
     .filter((operation) => operation.status === "pending")
     .sort((a, b) => a.createdAt - b.createdAt)
     .find(
       (operation) =>
         operation.nextRetryAt <= now &&
-        (!operation.dependsOn || !idsInQueue.has(operation.dependsOn)),
+        dependenciesOf(operation).every((id) => !idsInQueue.has(id)),
     );
 }
 
-/** Pendências que contam para o indicador e para bloquear o logout. */
+/** Pendências reais: contam para bloquear o logout, mesmo invisíveis. */
 export function pendingCount(operations: OutboxOperation[]): number {
   return operations.length;
 }

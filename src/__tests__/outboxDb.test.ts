@@ -54,9 +54,9 @@ jest.mock("expo-sqlite", () => ({
           }
         });
       } else if (sql.startsWith("UPDATE outbox")) {
-        const [status, attempts, next_retry_at, last_error, id] = params;
+        const [status, attempts, next_retry_at, last_error, payload, id] = params;
         const row = mockRows.get(String(id));
-        if (row) Object.assign(row, { status, attempts, next_retry_at, last_error });
+        if (row) Object.assign(row, { status, attempts, next_retry_at, last_error, payload });
       } else if (sql.startsWith("DELETE FROM outbox")) {
         mockRows.delete(String(params[0]));
       }
@@ -111,5 +111,13 @@ describe("persistência da fila offline", () => {
     expect(loaded.lastError).toBe("Motivo em português.");
     await deleteOutboxOperation("a");
     expect(await loadOutboxOperations("user-1")).toEqual([]);
+  });
+
+  it("dependências múltiplas e payload editado sobrevivem à releitura", async () => {
+    await insertOutboxOperation(operation({ id: "venda", dependsOn: ["cliente", "produto"] }));
+    await updateOutboxOperation("venda", { payload: { sale: { total: 200 } } });
+    const [loaded] = await loadOutboxOperations("user-1");
+    expect(loaded.dependsOn).toEqual(["cliente", "produto"]);
+    expect(loaded.payload).toEqual({ sale: { total: 200 } });
   });
 });

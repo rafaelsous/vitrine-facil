@@ -213,3 +213,53 @@ export async function prefetchCachedImages(items: ImageCacheItem[]): Promise<voi
   };
   await Promise.all(Array.from({ length: Math.min(3, queue.length) }, worker));
 }
+
+/**
+ * Upload pendente (local-first): foto/logo nova é copiada para uma
+ * pasta persistente do aparelho antes de entrar na fila, porque a URI
+ * do seletor pode viver em cache temporário que o sistema apaga — e a
+ * fila precisa do arquivo mesmo se o app fechar antes de sincronizar.
+ * A cópia também é semeada no cache de exibição (seedCachedImage),
+ * então a imagem aparece na hora, antes de subir.
+ */
+const PENDING_UPLOAD_DIR_NAME = "pending-uploads/";
+
+function pendingUploadDirectory(): string | undefined {
+  return FileSystem.documentDirectory
+    ? `${FileSystem.documentDirectory}${PENDING_UPLOAD_DIR_NAME}`
+    : undefined;
+}
+
+/** Copia a imagem escolhida para a pasta persistente; devolve a URI durável. */
+export async function persistPendingUpload(uri: string, name: string): Promise<string> {
+  const directory = pendingUploadDirectory();
+  if (!directory) return uri;
+  await FileSystem.makeDirectoryAsync(directory, { intermediates: true }).catch(() => undefined);
+  const destination = `${directory}${name}.jpg`;
+  await FileSystem.copyAsync({ from: uri, to: destination });
+  return destination;
+}
+
+/** Apaga o arquivo de upload já sincronizado (ou descartado). */
+export async function removePendingUpload(uri: string | undefined): Promise<void> {
+  if (!uri) return;
+  await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
+}
+
+/**
+ * Semeia o cache de exibição com um arquivo local (foto/logo recém-
+ * escolhida, ainda não enviada): a CachedImage encontra o arquivo
+ * pela chave bucket+caminho e exibe sem rede, inclusive offline.
+ */
+export async function seedCachedImage(
+  bucket: string,
+  path: string,
+  localUri: string,
+): Promise<void> {
+  const directory = cacheDirectory();
+  const uri = localImageUri(bucket, path);
+  if (!directory || !uri) return;
+  await FileSystem.makeDirectoryAsync(directory, { intermediates: true }).catch(() => undefined);
+  await FileSystem.copyAsync({ from: localUri, to: uri }).catch(() => undefined);
+  verified.add(uri);
+}

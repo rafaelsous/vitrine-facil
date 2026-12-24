@@ -3,9 +3,14 @@ import {
   conflictCount,
   isMissingOfflineSchema,
   isNetworkError,
+  isOperationVisible,
   nextSendableOperation,
+  nextVisibilityAt,
   outboxOperationLabel,
+  PENDING_VISIBILITY_THRESHOLD_MS,
   pendingCount,
+  visibleOperations,
+  visiblePendingCount,
   type OutboxOperation,
 } from "../lib/outbox";
 
@@ -76,5 +81,59 @@ describe("fila offline (Fase 3b)", () => {
     expect(outboxOperationLabel("customer")).toBe("Cliente");
     expect(outboxOperationLabel("sale_payment")).toBe("Pagamento a prazo");
     expect(outboxOperationLabel("finance_entry")).toBe("Movimentação");
+    expect(outboxOperationLabel("product")).toBe("Produto");
+    expect(outboxOperationLabel("product_delete")).toBe("Excluir produto");
+    expect(outboxOperationLabel("customer_update")).toBe("Editar cliente");
+    expect(outboxOperationLabel("sale_update")).toBe("Editar venda");
+    expect(outboxOperationLabel("catalog_settings")).toBe("Catálogo");
+    expect(outboxOperationLabel("customer_delete")).toBe("Excluir cliente");
+    expect(outboxOperationLabel("sale_delete")).toBe("Excluir venda");
+    expect(outboxOperationLabel("finance_entry_update")).toBe("Editar movimentação");
+    expect(outboxOperationLabel("finance_entry_delete")).toBe("Excluir movimentação");
+    expect(outboxOperationLabel("store_name")).toBe("Nome da loja");
+    expect(outboxOperationLabel("store_logo")).toBe("Logo da loja");
+  });
+
+  it("transparência: online rápido não mostra; limiar, falha, conflito e offline mostram", () => {
+    const createdAt = 100_000;
+    const fresh = operation({ createdAt });
+    // Online, recém-criada e sem falha: invisível.
+    expect(isOperationVisible(fresh, createdAt + 1_000, true)).toBe(false);
+    expect(isOperationVisible(fresh, createdAt + PENDING_VISIBILITY_THRESHOLD_MS - 1, true)).toBe(
+      false,
+    );
+    // Cruzou o limiar sem confirmar: aparece.
+    expect(isOperationVisible(fresh, createdAt + PENDING_VISIBILITY_THRESHOLD_MS, true)).toBe(true);
+    // Offline aparece na hora, mesmo recém-criada.
+    expect(isOperationVisible(fresh, createdAt, false)).toBe(true);
+    // Falha de envio (tentativa registrada) aparece na hora.
+    expect(isOperationVisible(operation({ createdAt, attempts: 1 }), createdAt, true)).toBe(true);
+    // Conflito sempre aparece.
+    expect(isOperationVisible(operation({ createdAt, status: "conflict" }), createdAt, true)).toBe(
+      true,
+    );
+    // Contagem visível ignora a invisível; a real (logout) conta todas.
+    const old = operation({ id: "velha", createdAt: 0 });
+    expect(visibleOperations([fresh, old], createdAt, true)).toEqual([old]);
+    expect(visiblePendingCount([fresh, old], createdAt, true)).toBe(1);
+    expect(pendingCount([fresh, old])).toBe(2);
+  });
+
+  it("nextVisibilityAt agenda o cruzamento do limiar sem polling", () => {
+    const fresh = operation({ createdAt: 100_000 });
+    expect(nextVisibilityAt([fresh], 101_000, true)).toBe(
+      100_000 + PENDING_VISIBILITY_THRESHOLD_MS,
+    );
+    expect(nextVisibilityAt([fresh], 101_000, false)).toBeUndefined();
+    expect(nextVisibilityAt([], 101_000, true)).toBeUndefined();
+  });
+
+  it("dependências múltiplas: venda espera cliente e produto", () => {
+    const customer = operation({ id: "cliente", type: "customer", createdAt: 1 });
+    const product = operation({ id: "produto", type: "product", createdAt: 2 });
+    const sale = operation({ id: "venda", createdAt: 3, dependsOn: ["cliente", "produto"] });
+    expect(nextSendableOperation([sale, product, customer], 10)?.id).toBe("cliente");
+    expect(nextSendableOperation([sale, product], 10)?.id).toBe("produto");
+    expect(nextSendableOperation([sale], 10)?.id).toBe("venda");
   });
 });

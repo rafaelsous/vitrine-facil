@@ -203,44 +203,48 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
   dd/mm/aaaa. Só entram dados da loja ativa; as **fotos dos produtos
   não vão no CSV**. É uma cópia para consulta/conferência — não é o
   backup do banco (ver "Backup semanal do Supabase").
-* **Offline de verdade (Fase 3b)**: sem conexão dá para registrar
-  **venda nova (inclusive a prazo), cliente novo, pagamento a prazo de
-  venda já sincronizada e movimentação manual**. O registro entra numa
-  fila persistente no aparelho (SQLite, por loja/usuário), aparece na
-  hora com o selo "Pendente de sincronização" (estoque baixado, contas
-  a prazo e financeiro somando) e é enviado automaticamente quando a
-  internet volta — em ordem, respeitando dependência (cliente antes da
-  venda) e sem duplicar no reenvio (idempotência por
-  `client_request_id`/PK gerada no aparelho). A faixa no topo mostra
-  sem conexão/pendências/sincronizando e abre a lista de pendências,
-  com "Sincronizar agora" e, em conflito, o motivo em português com
-  "Tentar agora"/"Descartar" — nada é descartado sozinho. Offline,
-  "Sincronizar agora" e "Tentar agora" ficam desabilitados com
-  "Precisa de conexão" escrito junto (tocar sem feedback nenhum era o
-  bug de 2026-12-24); "Descartar" continua ativo, por ser local. Venda
-  registrada offline **nunca é recusada por estoque** na sincronização:
-  ela aconteceu, então o estoque pode ficar negativo e aparece
-  sinalizado em Produtos ("Estoque negativo — confira") para ajuste.
-  Pagamento offline entra no Financeiro na data em que aconteceu, não
-  na da sincronização; o sucesso avisa que será enviado quando houver
-  internet e o detalhe da venda mostra aviso + selo "Pendente de
-  sincronização" na linha do histórico de pagamentos enquanto ele
-  estiver na fila — e a **lista de Vendas** (e a de Clientes) mostra
-  o mesmo selo na linha, sem precisar abrir o detalhe para saber que
-  há pagamento aguardando (movimentação manual idem: sucesso offline
-  e selo no Financeiro). **Logout com pendências é bloqueado** (sair
-  apagaria venda não enviada). Editar/excluir, produto, foto, catálogo
-  e configurações continuam exigindo conexão: offline essas ações
-  aparecem **desabilitadas com o motivo escrito junto** ("Precisa de
-  conexão", também na dica acessível), em vez de abrir formulário que
-  só falha ao salvar; se a rede cair no meio de um salvamento, o erro
-  diz o motivo real em português, nunca o genérico sem causa. O
-  catálogo público só reflete o que já
-  sincronizou. Depende da migration `0013`; sem ela, o app continua
-  online-only nas assinaturas antigas e a fila avisa que falta a
-  migration. `expo-sqlite` e `@react-native-community/netinfo` são
-  dependências nativas: funcionam no Expo Go e entram no próximo build
-  para a Play.
+* **Local-first transparente (Fase 3b estendida)**: toda criação e
+  edição salva **primeiro no aparelho** e sincroniza em segundo plano
+  imediatamente — mesmo online, a tela não espera a ida e volta ao
+  servidor (cadastro demorando segundos no Wi-Fi era o problema). A
+  mutação entra numa fila persistente (SQLite, por loja/usuário),
+  aparece aplicada na hora (estoque, contas a prazo e financeiro
+  somando) e é enviada em ordem, respeitando dependência (cliente e
+  produto antes da venda; operações do mesmo registro encadeiam) e
+  sem duplicar no reenvio (idempotência por `client_request_id`/PK
+  gerada no aparelho — produto e variações inclusive, migration
+  `0014`). **Transparência**: se sincronizar rápido, selo e faixa de
+  pendente **não aparecem** e o sucesso não menciona fila; eles só
+  surgem quando a pendência é real — offline, falha de envio,
+  conflito ou demora além de ~8 segundos. Conflito (validação do
+  servidor, apelido de catálogo em uso, foto/código/cópia pública que
+  falhou) fica visível em português na lista de pendências, com
+  "Tentar agora"/"Descartar" — a edição local permanece até resolver
+  e nada é descartado sozinho. Sem conexão, registrar **venda nova
+  (inclusive a prazo), cliente novo, pagamento a prazo de venda já
+  sincronizada e movimentação manual** continua funcionando;
+  **editar/excluir, produto novo, foto, catálogo e configurações só
+  começam online** (offline aparecem desabilitados com "Precisa de
+  conexão" escrito junto, também na dica acessível) — mas, começando
+  online, salvam local e respondem na hora. Venda registrada offline
+  **nunca é recusada por estoque** na sincronização: ela aconteceu,
+  então o estoque pode ficar negativo e aparece sinalizado em
+  Produtos ("Estoque negativo — confira") para ajuste. Pagamento
+  offline entra no Financeiro na data em que aconteceu, não na da
+  sincronização; sucesso offline avisa que será enviado quando houver
+  internet, e detalhe/listas mostram o selo "Pendente de
+  sincronização" enquanto a pendência for visível. Foto/logo nova é
+  copiada para pasta persistente do aparelho e exibida do cache local
+  na hora; o upload sobe em segundo plano pela fila. **Logout com
+  pendência real é bloqueado**, mesmo invisível (sair apagaria registro
+  não enviado). O catálogo público só reflete o que já sincronizou.
+  Exceções ao local-first, por envolverem identidade/permissão no
+  servidor: **conta, login e criar loja** continuam online e
+  síncronos. Depende das migrations `0013` e `0014`; sem a `0014`,
+  produto novo fica na fila como conflito nomeando a migration (criar
+  pela assinatura antiga duplicaria num reenvio). `expo-sqlite` e
+  `@react-native-community/netinfo` são dependências nativas:
+  funcionam no Expo Go e entram no próximo build para a Play.
 * **Imagens no aparelho**: logo e fotos de produto ficam em cache
   local persistente (`documentDirectory/image-cache`, chave
   bucket+caminho do Storage — caminho é imutável, foto/logo nova tem
@@ -398,7 +402,15 @@ No SQL Editor do seu projeto Supabase, execute as migrations **nesta ordem**:
 | 11    | `0011_public_catalog.sql`            | Catálogo por link: apelido/configuração da loja, visibilidade do produto, função pública `get_public_catalog` e bucket público `catalog-photos` |
 | 12    | `0012_product_barcodes.sql`          | Código de barras opcional no produto e na variante, único por loja em cada nível                                                                |
 | 13    | `0013_offline_sync.sql`              | Offline: idempotência de pagamento/movimentação, data do pagamento offline e venda já realizada sem recusa por estoque                          |
+| 14    | `0014_local_first_product_ids.sql`   | Local-first: produto e variações nascem com o ID gerado no aparelho (`save_product` idempotente na criação)                                     |
 
+A migration `0014` (local-first) pode ser aplicada **antes ou depois**
+do app novo: o parâmetro novo de `save_product` tem default e o app
+antigo o ignora. O app novo sem a `0014` funciona — editar produto usa
+a assinatura de sempre —, mas produto **novo** fica na fila como
+conflito nomeando a migration até ela ser aplicada (a edição local
+permanece na tela; aplicar a migration e tocar "Tentar agora"
+sincroniza sem duplicar).
 A migration `0013` (offline) pode ser aplicada **antes ou depois** do
 app novo, sem janela apertada: colunas e parâmetros novos têm default e
 o app antigo os ignora. O app novo sem a `0013` continua funcionando
@@ -905,12 +917,15 @@ usuário e a loja recém-criados.
 ## Limitações conhecidas
 
 - Offline cobre registrar venda, cliente, pagamento a prazo de venda
-  já sincronizada e movimentação manual. Editar/excluir, produto, foto,
-  catálogo e configurações exigem conexão; pagamento de venda ainda
-  pendente só depois que ela sincronizar. Dois aparelhos vendendo
-  offline ao mesmo tempo só reconciliam na sincronização (a V1 assume
-  um aparelho principal por loja) e o catálogo público pode mostrar
-  peça já vendida offline até sincronizar.
+  já sincronizada e movimentação manual. Editar/excluir, produto novo,
+  foto, catálogo e configurações só começam online (salvando local e
+  sincronizando atrás); pagamento de venda ainda pendente só depois
+  que ela sincronizar. Conta, login e criar loja são online e
+  síncronos. Dois aparelhos editando o mesmo registro ao mesmo tempo
+  só reconciliam na sincronização — conflito aparece em português,
+  nunca é descartado sozinho (o desenho assume um aparelho principal
+  por loja) — e o catálogo público pode mostrar peça já vendida até
+  sincronizar.
 - Não emite nota fiscal nem integra meios de pagamento; a forma de
   pagamento é apenas um registro.
 - Produto que já foi vendido não pode ser excluído (histórico preservado);
@@ -926,9 +941,10 @@ usuário e a loja recém-criados.
   de fotos do produto e logo da loja (módulos do Expo mockados),
   componentes básicos, seção recolhível e interruptor, leitor de
   código de barras (permissão, trava anti-repetição, lanterna e
-  código desconhecido, câmera mockada), fila offline (ordem,
-  dependência, backoff, conflito sem retry, persistência SQLite
-  simulada e faixa de pendências), compensação de teclado
+  código desconhecido, câmera mockada), fila local-first (ordem,
+  dependências múltiplas, backoff, conflito sem retry, limiar de
+  transparência de 8s, persistência SQLite simulada, upload pendente
+  de foto/logo e faixa de pendências), compensação de teclado
   iOS/Android e altura do modal com teclado, o padrão das telas de
   lista (cabeçalho fixo, paginação incremental e ação primária
   inferior) e contraste dos

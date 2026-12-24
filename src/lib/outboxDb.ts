@@ -73,7 +73,9 @@ function rowToOperation(row: OutboxRow): OutboxOperation {
     userId: row.user_id,
     type: row.type,
     payload: JSON.parse(row.payload) as Record<string, unknown>,
-    dependsOn: row.depends_on,
+    dependsOn: row.depends_on?.startsWith("[")
+      ? (JSON.parse(row.depends_on) as string[])
+      : row.depends_on,
     status: row.status,
     attempts: row.attempts,
     nextRetryAt: row.next_retry_at,
@@ -105,7 +107,9 @@ export async function insertOutboxOperation(operation: OutboxOperation): Promise
       operation.userId,
       operation.type,
       JSON.stringify(operation.payload),
-      operation.dependsOn ?? null,
+      Array.isArray(operation.dependsOn)
+        ? JSON.stringify(operation.dependsOn)
+        : (operation.dependsOn ?? null),
       operation.status,
       operation.attempts,
       operation.nextRetryAt,
@@ -118,7 +122,9 @@ export async function insertOutboxOperation(operation: OutboxOperation): Promise
 /** Atualiza estado de uma operação (status, tentativas, backoff, erro). */
 export async function updateOutboxOperation(
   id: string,
-  changes: Partial<Pick<OutboxOperation, "status" | "attempts" | "nextRetryAt" | "lastError">>,
+  changes: Partial<
+    Pick<OutboxOperation, "status" | "attempts" | "nextRetryAt" | "lastError" | "payload">
+  >,
 ): Promise<void> {
   const database = await openOutboxDatabase();
   const current = await database.getFirstAsync<OutboxRow>("SELECT * FROM outbox WHERE id = ?", [
@@ -128,9 +134,16 @@ export async function updateOutboxOperation(
   const next = { ...rowToOperation(current), ...changes };
   await database.runAsync(
     `UPDATE outbox
-        SET status = ?, attempts = ?, next_retry_at = ?, last_error = ?
+        SET status = ?, attempts = ?, next_retry_at = ?, last_error = ?, payload = ?
       WHERE id = ?`,
-    [next.status, next.attempts, next.nextRetryAt, next.lastError ?? null, id],
+    [
+      next.status,
+      next.attempts,
+      next.nextRetryAt,
+      next.lastError ?? null,
+      JSON.stringify(next.payload),
+      id,
+    ],
   );
 }
 

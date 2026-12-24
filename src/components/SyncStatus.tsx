@@ -13,26 +13,41 @@ import { Button, offlineReason } from "./Button";
 import { ModalKeyboardContainer } from "./AppKeyboardAvoidingView";
 
 /**
- * Indicador global offline (Fase 3b): faixa fina no topo quando não
- * há conexão ou há pendências, tocável para abrir a lista do que
- * espera sincronização — com tentar agora e, em conflito, descartar
- * sabendo o que perde. Online e sem pendência, nada aparece.
+ * Indicador global de sincronização (local-first transparente):
+ * faixa fina no topo só quando a pendência é real para a usuária —
+ * offline, falha, conflito ou demora além do limiar. Sincronização
+ * rápida online não mostra nada. Tocável para abrir a lista do que
+ * espera, com tentar agora e, em conflito, descartar sabendo o que
+ * perde.
  */
 
 function operationSummary(operation: OutboxOperation): string {
   const payload = operation.payload;
-  if (operation.type === "sale") {
+  if (operation.type === "sale" || operation.type === "sale_update") {
     const sale = payload.sale as { total?: number };
     return sale.total ? money(sale.total) : "";
   }
-  if (operation.type === "customer") {
+  if (operation.type === "customer" || operation.type === "customer_update") {
     return (payload.customer as { name?: string }).name ?? "";
   }
   if (operation.type === "sale_payment") {
     return money(Number(payload.amount ?? 0));
   }
-  const entry = payload.entry as { description?: string; amount?: number };
-  return [entry.description, entry.amount ? money(entry.amount) : ""].filter(Boolean).join(" · ");
+  if (operation.type === "product") {
+    return (payload.product as { name?: string }).name ?? "";
+  }
+  if (operation.type === "store_name") {
+    return String(payload.name ?? "");
+  }
+  if (operation.type === "catalog_settings") {
+    const settings = payload.settings as { slug?: string };
+    return settings.slug ?? "";
+  }
+  const entry = payload.entry as { description?: string; amount?: number } | undefined;
+  if (entry) {
+    return [entry.description, entry.amount ? money(entry.amount) : ""].filter(Boolean).join(" · ");
+  }
+  return "";
 }
 
 function statusLabel(operation: OutboxOperation, isOnline: boolean): string {
@@ -148,7 +163,7 @@ export function SyncStatusBar() {
           </View>
           <Text className="px-5 pb-3 text-base" style={{ color: colors.muted }}>
             {isOnline
-              ? "Estes registros foram feitos sem conexão e serão enviados automaticamente."
+              ? "Estes registros estão guardados no aparelho e serão enviados automaticamente."
               : "Você está sem conexão. Estes registros estão guardados no aparelho e serão enviados quando a internet voltar."}
           </Text>
           <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20 }}>

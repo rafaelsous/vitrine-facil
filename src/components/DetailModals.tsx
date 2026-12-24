@@ -742,8 +742,8 @@ function FiadoSection({
           style={{ color: colors.warning }}
         >
           {pendingPayments.length === 1
-            ? "Pagamento pendente de sincronização — registrado sem conexão, será enviado quando houver internet."
-            : `${pendingPayments.length} pagamentos pendentes de sincronização — registrados sem conexão, serão enviados quando houver internet.`}
+            ? "Pagamento pendente de sincronização — guardado no aparelho, será enviado automaticamente."
+            : `${pendingPayments.length} pagamentos pendentes de sincronização — guardados no aparelho, serão enviados automaticamente.`}
         </Text>
       ) : null}
       {sale.payments.length > 0 ? (
@@ -919,9 +919,7 @@ export function SaleDetailModal({
       onClose={onClose}
       editLabel="Editar venda"
       onEdit={() => {
-        const blockedReason = sale.pending
-          ? "Esta venda ainda está pendente de sincronização. Assim que ela enviar, você pode editar."
-          : saleEditBlockedReason(sale);
+        const blockedReason = saleEditBlockedReason(sale);
         if (blockedReason) {
           setEditFeedback(blockedReason);
           setScrollToEndSignal((signal) => signal + 1);
@@ -931,16 +929,7 @@ export function SaleDetailModal({
         onEdit(sale);
       }}
       deleteLabel="Excluir venda"
-      onDelete={() => {
-        if (sale.pending) {
-          setEditFeedback(
-            "Esta venda ainda está pendente de sincronização e não pode ser excluída ainda.",
-          );
-          setScrollToEndSignal((signal) => signal + 1);
-          return;
-        }
-        onDelete(sale);
-      }}
+      onDelete={() => onDelete(sale)}
       scrollToEndSignal={scrollToEndSignal}
     >
       <View className="flex-row items-center gap-4 py-4">
@@ -984,7 +973,7 @@ export function SaleDetailModal({
       ))}
       {sale.pending ? (
         <Text className="mb-2 text-sm font-semibold" style={{ color: colors.warning }}>
-          Pendente de sincronização — registrada sem conexão, será enviada quando houver internet.
+          Pendente de sincronização — guardada no aparelho, será enviada automaticamente.
         </Text>
       ) : null}
       <InfoRow label="Data" value={date.toLocaleDateString("pt-BR")} isDark={isDark} />
@@ -1013,7 +1002,7 @@ export function SaleDetailModal({
           isDark={isDark}
           paymentOpen={paymentOpen}
           onOpenPayment={() => {
-            if (sale.pending) {
+            if (sale.pendingSync ?? sale.pending) {
               setEditFeedback(
                 "Esta venda ainda está pendente de sincronização. Assim que ela enviar, você registra o pagamento.",
               );

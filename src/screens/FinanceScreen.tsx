@@ -215,7 +215,7 @@ function EntryCard({
           Pendente de sincronização
         </Text>
       ) : null}
-      {!isLinkedSale && !entry.pending && (
+      {!isLinkedSale && (
         <View className="mt-1 flex-row gap-2">
           <ActionLink
             label="Editar"

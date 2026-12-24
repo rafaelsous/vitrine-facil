@@ -26,7 +26,14 @@ import { createRequestId } from "../lib/id";
 import { sortVariantsBySize } from "../lib/sizeOrder";
 import type { ThemePreference } from "../lib/themePreference";
 import { uploadStoreLogo } from "../lib/storeLogo";
-import { clearImageCache, prefetchCachedImages, removeCachedImage } from "../lib/imageCache";
+import {
+  clearImageCache,
+  persistPendingUpload,
+  prefetchCachedImages,
+  removeCachedImage,
+  removePendingUpload,
+  seedCachedImage,
+} from "../lib/imageCache";
 import type { ProductPhoto } from "../lib/photos";
 import * as FileSystem from "expo-file-system/legacy";
 import { decode } from "base64-arraybuffer";
@@ -37,7 +44,11 @@ import {
   conflictCount as countConflicts,
   isMissingOfflineSchema,
   isNetworkError,
+  isOperationVisible,
   nextSendableOperation,
+  nextVisibilityAt,
+  operationDependencies,
+  visibleOperations,
   type OutboxOperation,
 } from "../lib/outbox";
 import {
@@ -104,6 +115,10 @@ export type Store = {
    * 0011 ainda não aplicada): o app funciona, o catálogo só não liga.
    */
   catalogAvailable?: boolean;
+  /** Selo visível de pendência (só quando a pendência é real: ver outbox). */
+  pending?: boolean;
+  /** Há operação na fila para esta loja, mesmo invisível. */
+  pendingSync?: boolean;
 };
 
 /** Configuração do catálogo salva pela aba Conta. */
@@ -140,14 +155,26 @@ export type Product = {
   photos: ProductPhoto[];
   /** Interruptor "Mostrar no catálogo" (padrão ligado). */
   visibleInCatalog: boolean;
+  pending?: boolean;
+  pendingSync?: boolean;
 };
 
 export type { ProductPhoto };
 
 /** Mudanças de foto aplicadas junto com o salvamento do produto. */
+export type QueuedProductPhoto = {
+  id: string;
+  path: string;
+  /** URI durável no aparelho (pasta de uploads pendentes). */
+  uri: string;
+  position: number;
+};
+
 export type ProductPhotoChanges = {
   /** URIs locais das fotos novas (já comprimidas) para enviar ao Storage. */
   newUris: string[];
+  /** Fotos novas já com ID/caminho/URI durável, para a fila reenviar sem duplicar. */
+  newPhotos?: QueuedProductPhoto[];
   /** Fotos salvas que o usuário removeu no formulário. */
   removed: { id: string; path: string }[];
   /** Quantas fotos salvas foram mantidas (define a posição das novas). */
@@ -162,8 +189,9 @@ export type Customer = {
   name: string;
   phone?: string | null;
   notes?: string | null;
-  /** Criado offline e ainda não confirmado pelo servidor (Fase 3b). */
+  /** Selo visível de pendência (transparência: nem sempre aparece). */
   pending?: boolean;
+  pendingSync?: boolean;
 };
 
 export type SalePayment = {
@@ -171,8 +199,8 @@ export type SalePayment = {
   amount: number;
   method: string;
   paidAt: string;
-  /** Registrado offline, aguardando sincronização (selo Pendente). */
   pending?: boolean;
+  pendingSync?: boolean;
 };
 
 /** Resultado de registrar pagamento: saldo restante e se ficou na fila offline. */
@@ -209,8 +237,8 @@ export type Sale = {
   /** Quanto já foi recebido desta venda. */
   amountPaid: number;
   payments: SalePayment[];
-  /** Registrada offline, aguardando sincronização (selo Pendente). */
   pending?: boolean;
+  pendingSync?: boolean;
 };
 export type FinanceEntry = {
   id: string;
@@ -220,6 +248,7 @@ export type FinanceEntry = {
   date: string;
   saleId?: string | null;
   pending?: boolean;
+  pendingSync?: boolean;
 };
 type StoreData = {
   products: Product[];
@@ -424,8 +453,15 @@ type AppContextValue = {
 const Ctx = createContext<AppContextValue | null>(null);
 const emptyData: StoreData = { products: [], sales: [], entries: [], customers: [] };
 
-async function attachStoreLogo(userId: string, storeId: string, logoUri: string) {
-  const { body, path } = await uploadStoreLogo(userId, storeId, logoUri);
+async function attachStoreLogo(
+  userId: string,
+  storeId: string,
+  logoUri: string,
+  predeterminedPath?: string,
+) {
+  const uploaded = await uploadStoreLogo(userId, storeId, logoUri);
+  const body = uploaded.body;
+  const path = predeterminedPath ?? uploaded.path;
   const { error: uploadError } = await supabase.storage
     .from("store-logos")
     .upload(path, body, { contentType: "image/jpeg", upsert: true });
@@ -447,12 +483,40 @@ async function attachStoreLogo(userId: string, storeId: string, logoUri: string)
  * Retorna uma mensagem de aviso se alguma foto falhar — o produto em si
  * já foi salvo, então não lançamos erro para não induzir cadastro duplicado.
  */
+async function sendQueuedProductPhoto(
+  storeId: string,
+  productId: string,
+  photo: QueuedProductPhoto,
+): Promise<void> {
+  const base64 = await FileSystem.readAsStringAsync(photo.uri, {
+    encoding: FileSystem.EncodingType.Base64,
+  });
+  const { error: uploadError } = await supabase.storage
+    .from("product-photos")
+    .upload(photo.path, decode(base64), { contentType: "image/jpeg", upsert: true });
+  if (uploadError) throw new Error(`envio do arquivo: ${uploadError.message}`);
+  const { error: insertError } = await supabase.from("product_photos").insert({
+    id: photo.id,
+    store_id: storeId,
+    product_id: productId,
+    storage_path: photo.path,
+    position: photo.position,
+  });
+  if (insertError && (insertError as { code?: string }).code !== "23505") {
+    throw new Error(`registro da foto: ${insertError.message}`);
+  }
+}
+
 async function syncProductPhotos(
   storeId: string,
   productId: string,
   changes?: ProductPhotoChanges,
 ): Promise<string | undefined> {
-  if (!changes || (changes.newUris.length === 0 && changes.removed.length === 0)) {
+  const queuedPhotos = changes?.newPhotos ?? [];
+  if (
+    !changes ||
+    (changes.newUris.length === 0 && queuedPhotos.length === 0 && changes.removed.length === 0)
+  ) {
     return undefined;
   }
   try {
@@ -472,25 +536,23 @@ async function syncProductPhotos(
         changes.removed.map((photo) => removeCachedImage("product-photos", photo.path)),
       );
     }
-    for (const [index, uri] of changes.newUris.entries()) {
-      const path = `${storeId}/${productId}/${createRequestId()}.jpg`;
-      const base64 = await FileSystem.readAsStringAsync(uri, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
-      const { error: uploadError } = await supabase.storage
-        .from("product-photos")
-        .upload(path, decode(base64), { contentType: "image/jpeg" });
-      if (uploadError) throw new Error(`envio do arquivo: ${uploadError.message}`);
-      const { error: insertError } = await supabase.from("product_photos").insert({
-        store_id: storeId,
-        product_id: productId,
-        storage_path: path,
-        position: changes.keptCount + index,
-      });
-      if (insertError) {
-        await supabase.storage.from("product-photos").remove([path]);
-        throw new Error(`registro da foto: ${insertError.message}`);
-      }
+    // Fotos da fila já têm ID e caminho: reenvio sobrescreve o mesmo
+    // arquivo (upsert) e a linha duplicada é sucesso, nunca uma
+    // segunda foto. Sem fila (chamada antiga), gera na hora.
+    const photosToSend: QueuedProductPhoto[] =
+      queuedPhotos.length > 0
+        ? queuedPhotos
+        : changes.newUris.map((uri, index) => {
+            const id = createRequestId();
+            return {
+              id,
+              path: `${storeId}/${productId}/${id}.jpg`,
+              uri,
+              position: changes.keptCount + index,
+            };
+          });
+    for (const photo of photosToSend) {
+      await sendQueuedProductPhoto(storeId, productId, photo);
     }
     return undefined;
   } catch (error) {
@@ -827,9 +889,9 @@ async function saveProductWithWarnings(
   productId: string | null,
   product: ProductInput,
   catalogEnabled: boolean,
-  refresh: (storeId: string) => Promise<unknown>,
+  newProductId?: string,
 ): Promise<string | undefined> {
-  const { data: savedProductId, error } = await supabase.rpc("save_product", {
+  const base = {
     p_store_id: storeId,
     p_product_id: productId,
     p_name: product.name,
@@ -840,12 +902,27 @@ async function saveProductWithWarnings(
     p_low_stock_at: product.lowStockAt,
     p_color: product.color ?? null,
     p_variants: product.variants.map((variant) => ({
+      id: variant.id || null,
       label: variant.label,
       stock: variant.stock,
     })),
-  });
+  };
+  // Criação local-first manda o ID gerado no aparelho (migration
+  // 0014): reenvio atualiza o mesmo produto. Sem a 0014, criar vira
+  // conflito visível nomeando a migration — criar pela assinatura
+  // antiga duplicaria o produto num reenvio depois de timeout.
+  // Edição usa a assinatura de sempre e não depende da 0014.
+  const { data: savedProductId, error } =
+    productId === null && newProductId
+      ? await supabase.rpc("save_product", { ...base, p_new_product_id: newProductId })
+      : await supabase.rpc("save_product", base);
+  if (error && productId === null && newProductId && isMissingOfflineSchema(error)) {
+    throw new Error(
+      "Falta aplicar a migration 0014 no Supabase para sincronizar produtos cadastrados no aparelho.",
+    );
+  }
   if (error) throw error;
-  const savedId = productId ?? savedProductId;
+  const savedId = productId ?? newProductId ?? savedProductId;
   if (!savedId) return undefined;
   const visibilityWarning = await saveProductCatalogVisibility(
     storeId,
@@ -861,7 +938,6 @@ async function saveProductWithWarnings(
     catalogEnabled,
     visibilityWarning,
   );
-  await refresh(storeId);
   return combineWarnings(visibilityWarning, barcodeWarning, photoWarning, catalogWarning);
 }
 
@@ -1422,13 +1498,12 @@ function provisionalUser(sessionUser: {
 }
 
 /**
- * Offline (Fase 3b): aplicação otimista. As pendências da fila são
- * aplicadas sobre a cópia local (cache ou dados recém-baixados) para a
- * tela mostrar o resultado na hora: venda com selo Pendente, estoque
- * baixado, contas a prazo e financeiro somando. Quando o servidor
+ * Local-first: aplicação otimista. As operações da fila são aplicadas
+ * sobre a cópia local (cache ou dados recém-baixados) para a tela
+ * mostrar o resultado na hora, online ou offline. Quando o servidor
  * confirma, a operação sai da fila e o refresh traz a versão oficial.
- * Conflito continua aplicado até a usuária descartar: a venda
- * aconteceu, não some sozinha.
+ * Conflito continua aplicado até a usuária descartar ou corrigir: a
+ * edição local não some sozinha.
  */
 type OverlayState = {
   products: Product[];
@@ -1437,24 +1512,66 @@ type OverlayState = {
   customers: Customer[];
 };
 
-function overlayCustomer(state: OverlayState, operation: OutboxOperation) {
-  const customer = operation.payload.customer as Customer;
-  if (!state.customers.some((item) => item.id === customer.id)) {
-    state.customers.push({ ...customer, pending: true });
-  }
+/**
+ * Flags de uma operação aplicada: pendingSync é o fato interno (há
+ * fila), pending é o selo visível — que só aparece offline, em falha,
+ * em conflito ou depois do limiar de transparência. Bloqueios de
+ * edição usam pendingSync; selos usam pending.
+ */
+function pendingFlags(operation: OutboxOperation, isOnline: boolean) {
+  return {
+    pendingSync: true,
+    pending: isOperationVisible(operation, Date.now(), isOnline),
+  };
 }
 
-function overlaySale(state: OverlayState, operation: OutboxOperation) {
-  const sale = operation.payload.sale as Sale;
-  if (state.sales.some((item) => item.id === sale.id)) return;
-  state.sales.unshift({ ...sale, pending: true });
-  sale.items.forEach((item) => {
+function overlayCustomer(state: OverlayState, operation: OutboxOperation, isOnline: boolean) {
+  const customer = operation.payload.customer as Customer;
+  const existing = state.customers.find((item) => item.id === customer.id);
+  if (existing) Object.assign(existing, customer, pendingFlags(operation, isOnline));
+  else state.customers.push({ ...customer, ...pendingFlags(operation, isOnline) });
+}
+
+function overlayCustomerUpdate(state: OverlayState, operation: OutboxOperation, isOnline: boolean) {
+  const customer = operation.payload.customer as Customer;
+  const existing = state.customers.find((item) => item.id === customer.id);
+  if (existing) Object.assign(existing, customer, pendingFlags(operation, isOnline));
+}
+
+function overlayCustomerDelete(state: OverlayState, operation: OutboxOperation) {
+  const customerId = String(operation.payload.customerId);
+  state.customers = state.customers.filter((item) => item.id !== customerId);
+  // Como no servidor: vendas do cliente ficam, sem cliente vinculado.
+  state.sales.forEach((sale) => {
+    if (sale.customerId === customerId) sale.customerId = null;
+  });
+}
+
+function adjustStock(state: OverlayState, items: SaleItem[], sign: 1 | -1) {
+  items.forEach((item) => {
     const product = state.products.find((candidate) => candidate.id === item.productId);
     if (!product) return;
-    product.stock -= item.quantity;
+    product.stock += sign * item.quantity;
     const variant = product.variants.find((candidate) => candidate.id === item.variantId);
-    if (variant) variant.stock -= item.quantity;
+    if (variant) variant.stock += sign * item.quantity;
   });
+}
+
+function overlaySale(state: OverlayState, operation: OutboxOperation, isOnline: boolean) {
+  const sale = operation.payload.sale as Sale;
+  const existing = state.sales.find((item) => item.id === sale.id);
+  if (existing) {
+    // Reaplicação (limiar de visibilidade/refresh): só as flags, o
+    // estoque já foi baixado na primeira aplicação.
+    Object.assign(existing, pendingFlags(operation, isOnline));
+    return;
+  }
+  state.sales.unshift({
+    ...sale,
+    payments: [...sale.payments],
+    ...pendingFlags(operation, isOnline),
+  });
+  adjustStock(state, sale.items, -1);
   if (sale.payment.toLowerCase() !== "fiado") {
     state.entries.unshift({
       id: `local:${operation.id}`,
@@ -1463,15 +1580,65 @@ function overlaySale(state: OverlayState, operation: OutboxOperation) {
       amount: sale.total,
       date: sale.date,
       saleId: sale.id,
-      pending: true,
+      ...pendingFlags(operation, isOnline),
     });
   }
 }
 
-function overlaySalePayment(state: OverlayState, operation: OutboxOperation) {
+function overlaySaleUpdate(state: OverlayState, operation: OutboxOperation, isOnline: boolean) {
+  const sale = operation.payload.sale as Sale;
+  const existing = state.sales.find((item) => item.id === sale.id);
+  if (!existing) return;
+  // Estoque acompanha a diferença entre itens antigos e novos; na
+  // reaplicação os itens já são os novos e a diferença é zero.
+  adjustStock(state, existing.items, 1);
+  adjustStock(state, sale.items, -1);
+  const payments = existing.payments;
+  Object.assign(existing, sale, { payments }, pendingFlags(operation, isOnline));
+  // Receita vinculada acompanha a forma de pagamento editada.
+  const linked = state.entries.find(
+    (entry) => entry.saleId === sale.id && !entry.id.startsWith("local:"),
+  );
+  const isFiado = sale.payment.toLowerCase() === "fiado";
+  if (linked && isFiado) {
+    state.entries = state.entries.filter((entry) => entry.id !== linked.id);
+  } else if (linked) {
+    linked.amount = sale.total;
+    linked.date = sale.date;
+    Object.assign(linked, pendingFlags(operation, isOnline));
+  } else if (!isFiado && !state.entries.some((entry) => entry.id === `local:${operation.id}`)) {
+    state.entries.unshift({
+      id: `local:${operation.id}`,
+      type: "income",
+      description: "Venda registrada",
+      amount: sale.total,
+      date: sale.date,
+      saleId: sale.id,
+      ...pendingFlags(operation, isOnline),
+    });
+  }
+}
+
+function overlaySaleDelete(state: OverlayState, operation: OutboxOperation) {
+  const saleId = String(operation.payload.saleId);
+  const existing = state.sales.find((item) => item.id === saleId);
+  if (!existing) return;
+  adjustStock(state, existing.items, 1);
+  state.sales = state.sales.filter((item) => item.id !== saleId);
+  state.entries = state.entries.filter((entry) => entry.saleId !== saleId);
+}
+
+function overlaySalePayment(state: OverlayState, operation: OutboxOperation, isOnline: boolean) {
   const payload = operation.payload;
   const sale = state.sales.find((item) => item.id === payload.saleId);
-  if (!sale || sale.payments.some((payment) => payment.id === operation.id)) return;
+  if (!sale) return;
+  const existingPayment = sale.payments.find((payment) => payment.id === operation.id);
+  if (existingPayment) {
+    Object.assign(existingPayment, pendingFlags(operation, isOnline));
+    const entry = state.entries.find((item) => item.id === `local:${operation.id}`);
+    if (entry) Object.assign(entry, pendingFlags(operation, isOnline));
+    return;
+  }
   const amount = Number(payload.amount);
   sale.amountPaid = Math.round((sale.amountPaid + amount) * 100) / 100;
   sale.payments.push({
@@ -1479,7 +1646,7 @@ function overlaySalePayment(state: OverlayState, operation: OutboxOperation) {
     amount,
     method: String(payload.method),
     paidAt: String(payload.paidAt),
-    pending: true,
+    ...pendingFlags(operation, isOnline),
   });
   state.entries.unshift({
     id: `local:${operation.id}`,
@@ -1488,33 +1655,125 @@ function overlaySalePayment(state: OverlayState, operation: OutboxOperation) {
     amount,
     date: String(payload.paidAt),
     saleId: sale.id,
-    pending: true,
+    ...pendingFlags(operation, isOnline),
   });
 }
 
-function overlayFinanceEntry(state: OverlayState, operation: OutboxOperation) {
+function overlayFinanceEntry(state: OverlayState, operation: OutboxOperation, isOnline: boolean) {
   const entry = operation.payload.entry as FinanceEntry;
-  if (!state.entries.some((item) => item.id === entry.id)) {
-    state.entries.unshift({ ...entry, pending: true });
+  const existing = state.entries.find((item) => item.id === entry.id);
+  if (existing) Object.assign(existing, entry, pendingFlags(operation, isOnline));
+  else state.entries.unshift({ ...entry, ...pendingFlags(operation, isOnline) });
+}
+
+function overlayFinanceEntryUpdate(
+  state: OverlayState,
+  operation: OutboxOperation,
+  isOnline: boolean,
+) {
+  const entry = operation.payload.entry as FinanceEntry;
+  const existing = state.entries.find((item) => item.id === entry.id);
+  if (existing) Object.assign(existing, entry, pendingFlags(operation, isOnline));
+}
+
+function overlayFinanceEntryDelete(state: OverlayState, operation: OutboxOperation) {
+  const entryId = String(operation.payload.entryId);
+  state.entries = state.entries.filter((item) => item.id !== entryId);
+}
+
+function overlayProduct(state: OverlayState, operation: OutboxOperation, isOnline: boolean) {
+  const product = operation.payload.product as Product;
+  const next: Product = {
+    ...product,
+    variants: product.variants.map((variant) => ({ ...variant })),
+    photos: product.photos.map((photo) => ({ ...photo })),
+    ...pendingFlags(operation, isOnline),
+  };
+  const index = state.products.findIndex((item) => item.id === product.id);
+  if (index >= 0) state.products[index] = next;
+  else state.products.push(next);
+}
+
+function overlayProductDelete(state: OverlayState, operation: OutboxOperation) {
+  const productId = String(operation.payload.productId);
+  state.products = state.products.filter((item) => item.id !== productId);
+}
+
+/** Loja/catálogo/logo não moram no StoreData: overlay nas lojas. */
+function overlayStoreOperation(store: Store, operation: OutboxOperation, isOnline: boolean): Store {
+  if (operation.storeId !== store.id) return store;
+  const flags = pendingFlags(operation, isOnline);
+  if (operation.type === "store_name") {
+    return { ...store, name: String(operation.payload.name), ...flags };
   }
+  if (operation.type === "store_logo") {
+    return {
+      ...store,
+      logoPath: String(operation.payload.logoPath),
+      logoUrl: String(operation.payload.logoUri),
+      ...flags,
+    };
+  }
+  if (operation.type === "catalog_settings") {
+    const settings = operation.payload.settings as CatalogSettings;
+    return {
+      ...store,
+      slug: settings.slug.trim() || null,
+      catalogEnabled: settings.catalogEnabled,
+      catalogWhatsapp: normalizeCatalogPhone(settings.catalogWhatsapp) ?? null,
+      catalogStockDisplay: settings.catalogStockDisplay,
+      ...flags,
+    };
+  }
+  return store;
+}
+
+function applyStoreOverlay(
+  stores: Store[],
+  operations: OutboxOperation[],
+  isOnline: boolean,
+): Store[] {
+  if (operations.length === 0) return stores;
+  return stores.map((store) =>
+    [...operations]
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .reduce((current, operation) => overlayStoreOperation(current, operation, isOnline), store),
+  );
 }
 
 const OVERLAY_BY_TYPE: Record<
   OutboxOperation["type"],
-  (state: OverlayState, operation: OutboxOperation) => void
+  (state: OverlayState, operation: OutboxOperation, isOnline: boolean) => void
 > = {
   customer: overlayCustomer,
   sale: overlaySale,
   sale_payment: overlaySalePayment,
   finance_entry: overlayFinanceEntry,
+  product: overlayProduct,
+  product_delete: overlayProductDelete,
+  customer_update: overlayCustomerUpdate,
+  customer_delete: overlayCustomerDelete,
+  sale_update: overlaySaleUpdate,
+  sale_delete: overlaySaleDelete,
+  finance_entry_update: overlayFinanceEntryUpdate,
+  finance_entry_delete: overlayFinanceEntryDelete,
+  // Loja mora fora do StoreData (applyStoreOverlay).
+  store_name: () => undefined,
+  store_logo: () => undefined,
+  catalog_settings: () => undefined,
 };
 
-function applyPendingOverlay(data: StoreData, operations: OutboxOperation[]): StoreData {
+function applyPendingOverlay(
+  data: StoreData,
+  operations: OutboxOperation[],
+  isOnline: boolean,
+): StoreData {
   if (operations.length === 0) return data;
   const state: OverlayState = {
     products: data.products.map((product) => ({
       ...product,
       variants: product.variants.map((variant) => ({ ...variant })),
+      photos: product.photos.map((photo) => ({ ...photo })),
     })),
     sales: data.sales.map((sale) => ({ ...sale, payments: [...sale.payments] })),
     entries: [...data.entries],
@@ -1522,7 +1781,7 @@ function applyPendingOverlay(data: StoreData, operations: OutboxOperation[]): St
   };
   [...operations]
     .sort((a, b) => a.createdAt - b.createdAt)
-    .forEach((operation) => OVERLAY_BY_TYPE[operation.type](state, operation));
+    .forEach((operation) => OVERLAY_BY_TYPE[operation.type](state, operation, isOnline));
   return state;
 }
 
@@ -1530,12 +1789,14 @@ function applyPendingOverlay(data: StoreData, operations: OutboxOperation[]): St
 function overlayAllStores(
   current: Record<string, StoreData>,
   operations: OutboxOperation[],
+  isOnline: boolean,
 ): Record<string, StoreData> {
   const next = { ...current };
   Object.keys(next).forEach((storeId) => {
     next[storeId] = applyPendingOverlay(
       next[storeId],
       operations.filter((op) => op.storeId === storeId),
+      isOnline,
     );
   });
   return next;
@@ -1562,13 +1823,16 @@ function requireOnline(isOnline: boolean) {
 
 /**
  * Envio de uma operação da fila ao servidor. Toda operação é
- * idempotente: venda por client_request_id, cliente e movimentação
- * pela PK gerada no aparelho, pagamento por client_request_id
- * (migration 0013). Sem a 0013, cai para a assinatura antiga quando
- * ela existe; o que não tem assinatura antiga vira conflito nomeando
- * a migration, em vez de tentar para sempre.
+ * idempotente: venda/pagamento por client_request_id, cliente,
+ * movimentação, produto e variações pela PK gerada no aparelho,
+ * edições pelo mesmo payload, exclusões tolerando "já não existe".
+ * Retorna aviso quando o salvamento principal entrou mas uma etapa
+ * acompanhante falhou (foto, código, cópia pública): o motor marca
+ * conflito visível com o aviso e "Tentar agora" reenvia sem duplicar.
  */
-async function sendCustomerOperation(operation: OutboxOperation): Promise<void> {
+type SendResult = string | undefined;
+
+async function sendCustomerOperation(operation: OutboxOperation): Promise<SendResult> {
   const customer = operation.payload.customer as Customer;
   const { error } = await supabase.from("customers").insert({
     id: customer.id,
@@ -1577,9 +1841,33 @@ async function sendCustomerOperation(operation: OutboxOperation): Promise<void> 
   });
   // PK colidindo = reenvio de cliente já criado: sucesso idempotente.
   if (error && (error as { code?: string }).code !== "23505") throw error;
+  return undefined;
 }
 
-async function sendSaleOperation(operation: OutboxOperation): Promise<void> {
+async function sendCustomerUpdateOperation(operation: OutboxOperation): Promise<SendResult> {
+  const customer = operation.payload.customer as Customer;
+  const { data, error } = await supabase
+    .from("customers")
+    .update(customerPayload(customer))
+    .eq("id", customer.id)
+    .eq("store_id", operation.storeId)
+    .select("id");
+  if (error) throw error;
+  assertCustomerFound(data);
+  return undefined;
+}
+
+async function sendCustomerDeleteOperation(operation: OutboxOperation): Promise<SendResult> {
+  const { error } = await supabase
+    .from("customers")
+    .delete()
+    .eq("id", String(operation.payload.customerId))
+    .eq("store_id", operation.storeId);
+  if (error) throw error;
+  return undefined;
+}
+
+async function sendSaleOperation(operation: OutboxOperation): Promise<SendResult> {
   const sale = operation.payload.sale as Sale;
   const base = {
     p_store_id: operation.storeId,
@@ -1601,9 +1889,34 @@ async function sendSaleOperation(operation: OutboxOperation): Promise<void> {
     ({ error } = await supabase.rpc("create_sale_items", base));
   }
   if (error) throw error;
+  return undefined;
 }
 
-async function sendSalePaymentOperation(operation: OutboxOperation): Promise<void> {
+async function sendSaleUpdateOperation(operation: OutboxOperation): Promise<SendResult> {
+  const sale = operation.payload.sale as Sale;
+  const { error } = await supabase.rpc("update_sale_items", {
+    p_sale_id: sale.id,
+    p_items: saleItemsPayload(sale),
+    p_payment: sale.payment,
+    p_customer_id: sale.customerId ?? null,
+    p_due_date: sale.dueDate ?? null,
+    p_sale_date: sale.date.slice(0, 10),
+  });
+  if (error) throw error;
+  return undefined;
+}
+
+async function sendSaleDeleteOperation(operation: OutboxOperation): Promise<SendResult> {
+  const { error } = await supabase.rpc("delete_sale", {
+    p_sale_id: String(operation.payload.saleId),
+  });
+  // Já excluída (reenvio ou outro aparelho): o resultado desejado já
+  // aconteceu, não é conflito.
+  if (error && !/venda não encontrada/i.test(errorReason(error))) throw error;
+  return undefined;
+}
+
+async function sendSalePaymentOperation(operation: OutboxOperation): Promise<SendResult> {
   const payload = operation.payload;
   const { error } = await supabase.rpc("register_sale_payment", {
     p_sale_id: payload.saleId,
@@ -1618,9 +1931,10 @@ async function sendSalePaymentOperation(operation: OutboxOperation): Promise<voi
     );
   }
   if (error) throw error;
+  return undefined;
 }
 
-async function sendFinanceEntryOperation(operation: OutboxOperation): Promise<void> {
+async function sendFinanceEntryOperation(operation: OutboxOperation): Promise<SendResult> {
   const entry = operation.payload.entry as FinanceEntry;
   const row = {
     id: entry.id,
@@ -1638,17 +1952,246 @@ async function sendFinanceEntryOperation(operation: OutboxOperation): Promise<vo
     ({ error } = await supabase.from("finance_entries").insert(row));
   }
   if (error && (error as { code?: string }).code !== "23505") throw error;
+  return undefined;
 }
 
-const SEND_BY_TYPE: Record<OutboxOperation["type"], (op: OutboxOperation) => Promise<void>> = {
-  customer: sendCustomerOperation,
-  sale: sendSaleOperation,
-  sale_payment: sendSalePaymentOperation,
-  finance_entry: sendFinanceEntryOperation,
-};
+async function sendFinanceEntryUpdateOperation(operation: OutboxOperation): Promise<SendResult> {
+  const entry = operation.payload.entry as FinanceEntry;
+  const { data, error } = await supabase
+    .from("finance_entries")
+    .update({ description: entry.description.trim(), amount: entry.amount })
+    .eq("id", entry.id)
+    .eq("store_id", operation.storeId)
+    .is("sale_id", null)
+    .select("id");
+  if (error) throw error;
+  if (!data?.length) {
+    throw new Error(
+      "Esta movimentação está vinculada a uma venda e só pode ser alterada editando a venda.",
+    );
+  }
+  return undefined;
+}
 
-async function sendOutboxOperation(operation: OutboxOperation): Promise<void> {
-  await SEND_BY_TYPE[operation.type](operation);
+async function sendFinanceEntryDeleteOperation(operation: OutboxOperation): Promise<SendResult> {
+  const entryId = String(operation.payload.entryId);
+  const { data: existing, error: readError } = await supabase
+    .from("finance_entries")
+    .select("id, sale_id")
+    .eq("id", entryId)
+    .eq("store_id", operation.storeId);
+  if (readError) throw readError;
+  if (!existing?.length) return undefined; // já excluída: idempotente
+  if (existing[0].sale_id) {
+    throw new Error(
+      "Esta movimentação está vinculada a uma venda e só pode ser excluída excluindo a venda.",
+    );
+  }
+  const { error } = await supabase
+    .from("finance_entries")
+    .delete()
+    .eq("id", entryId)
+    .eq("store_id", operation.storeId)
+    .is("sale_id", null);
+  if (error) throw error;
+  return undefined;
+}
+
+async function sendProductOperation(operation: OutboxOperation): Promise<SendResult> {
+  const product = operation.payload.product as Product;
+  const input = operation.payload.input as ProductInput;
+  const isNew = operation.payload.isNew === true;
+  const warning = await saveProductWithWarnings(
+    operation.storeId,
+    isNew ? null : product.id,
+    input,
+    operation.payload.catalogEnabled === true,
+    isNew ? product.id : undefined,
+  );
+  // Fotos já subiram (ou o aviso diz o que faltou): o arquivo local
+  // de upload só é apagado quando não há aviso, para "Tentar agora"
+  // ainda ter a foto no aparelho.
+  if (!warning) {
+    await Promise.all(
+      (input.photoChanges?.newPhotos ?? []).map((photo) => removePendingUpload(photo.uri)),
+    );
+  }
+  return warning;
+}
+
+async function sendProductDeleteOperation(operation: OutboxOperation): Promise<SendResult> {
+  const productId = String(operation.payload.productId);
+  const { data: photoRows } = await supabase
+    .from("product_photos")
+    .select("storage_path")
+    .eq("product_id", productId);
+  const { error } = await supabase
+    .from("products")
+    .delete()
+    .eq("id", productId)
+    .eq("store_id", operation.storeId);
+  if (error) throw error;
+  if (photoRows && photoRows.length > 0) {
+    await supabase.storage.from("product-photos").remove(photoRows.map((row) => row.storage_path));
+    await Promise.all(
+      photoRows.map((row) => removeCachedImage("product-photos", row.storage_path)),
+    );
+  }
+  try {
+    await removeCatalogPrefix(catalogProductPrefix(operation.storeId, productId));
+  } catch (catalogError) {
+    if (operation.payload.catalogEnabled === true || !isMissingCatalogSchema(catalogError)) {
+      return `O produto foi excluído, mas as fotos públicas dele não foram apagadas do catálogo. Desligue e ligue o catálogo para limpar. Motivo: ${errorReason(catalogError)}`;
+    }
+  }
+  return undefined;
+}
+
+async function sendStoreNameOperation(operation: OutboxOperation): Promise<SendResult> {
+  const { data, error } = await supabase
+    .from("stores")
+    .update({ name: String(operation.payload.name).trim() })
+    .eq("id", operation.storeId)
+    .select("id");
+  if (error) throw error;
+  if (!data?.length) {
+    throw new Error("Só quem criou a loja pode alterar o nome dela.");
+  }
+  return undefined;
+}
+
+async function sendStoreLogoOperation(operation: OutboxOperation): Promise<SendResult> {
+  const logoPath = String(operation.payload.logoPath);
+  const logoUri = String(operation.payload.logoUri);
+  const previousLogoPath = operation.payload.previousLogoPath as string | null | undefined;
+  await attachStoreLogo(operation.userId, operation.storeId, logoUri, logoPath);
+  if (previousLogoPath && previousLogoPath !== logoPath) {
+    await supabase.storage.from("store-logos").remove([previousLogoPath]);
+    await removeCachedImage("store-logos", previousLogoPath);
+  }
+  let warning: SendResult;
+  if (operation.payload.catalogEnabled === true) {
+    try {
+      await syncCatalogLogo(operation.storeId, logoPath);
+    } catch (catalogError) {
+      warning = catalogSyncWarning(catalogError);
+    }
+  }
+  if (!warning) await removePendingUpload(logoUri);
+  return warning;
+}
+
+async function sendCatalogSettingsOperation(operation: OutboxOperation): Promise<SendResult> {
+  const settings = operation.payload.settings as CatalogSettings;
+  const { slug, phoneDigits } = validateCatalogSettings(settings);
+  const { data, error } = await supabase
+    .from("stores")
+    .update({
+      slug: slug || null,
+      catalog_enabled: settings.catalogEnabled,
+      catalog_whatsapp: phoneDigits,
+      catalog_stock_display: settings.catalogStockDisplay,
+    })
+    .eq("id", operation.storeId)
+    .select("id, logo_path");
+  if (error) throw catalogSettingsError(error);
+  if (!data?.length) {
+    throw new Error(
+      "Só quem criou a loja pode alterar o catálogo dela. Peça para a dona da loja fazer essa configuração.",
+    );
+  }
+  try {
+    if (settings.catalogEnabled) {
+      await syncAllCatalogPhotos(operation.storeId, data[0].logo_path);
+    } else {
+      await removeCatalogPrefix(catalogStorePrefix(operation.storeId));
+    }
+  } catch (catalogError) {
+    return settings.catalogEnabled
+      ? catalogSyncWarning(catalogError)
+      : `O catálogo foi desligado, mas as fotos públicas não foram apagadas. Salve de novo para tentar outra vez. Motivo: ${errorReason(catalogError)}`;
+  }
+  return undefined;
+}
+
+const SEND_BY_TYPE: Record<OutboxOperation["type"], (op: OutboxOperation) => Promise<SendResult>> =
+  {
+    customer: sendCustomerOperation,
+    sale: sendSaleOperation,
+    sale_payment: sendSalePaymentOperation,
+    finance_entry: sendFinanceEntryOperation,
+    product: sendProductOperation,
+    product_delete: sendProductDeleteOperation,
+    customer_update: sendCustomerUpdateOperation,
+    customer_delete: sendCustomerDeleteOperation,
+    sale_update: sendSaleUpdateOperation,
+    sale_delete: sendSaleDeleteOperation,
+    finance_entry_update: sendFinanceEntryUpdateOperation,
+    finance_entry_delete: sendFinanceEntryDeleteOperation,
+    store_name: sendStoreNameOperation,
+    store_logo: sendStoreLogoOperation,
+    catalog_settings: sendCatalogSettingsOperation,
+  };
+
+async function sendOutboxOperation(operation: OutboxOperation): Promise<SendResult> {
+  return SEND_BY_TYPE[operation.type](operation);
+}
+
+/** Chave do registro afetado, para encadear operações do mesmo item. */
+function operationEntityKey(op: OutboxOperation): string {
+  const payload = op.payload;
+  const id =
+    (payload.product as Product | undefined)?.id ??
+    (payload.customer as Customer | undefined)?.id ??
+    (payload.sale as Sale | undefined)?.id ??
+    (payload.entry as FinanceEntry | undefined)?.id ??
+    payload.productId ??
+    payload.customerId ??
+    payload.saleId ??
+    payload.entryId ??
+    op.storeId;
+  let kind = "store";
+  if (op.type.startsWith("product")) kind = "product";
+  else if (op.type.startsWith("customer")) kind = "customer";
+  else if (op.type.startsWith("sale")) kind = "sale";
+  else if (op.type.startsWith("finance")) kind = "finance";
+  return `${op.storeId}:${kind}:${String(id)}`;
+}
+
+/** Marca uma operação como conflito visível, sem tocar nas outras. */
+function markOperationConflict(
+  operations: OutboxOperation[],
+  id: string,
+  message: string,
+): OutboxOperation[] {
+  return operations.map((item) =>
+    item.id === id ? { ...item, status: "conflict" as const, lastError: message } : item,
+  );
+}
+
+/** Operações que a venda precisa esperar: cliente e produtos novos. */
+function saleDependencies(operations: OutboxOperation[], sale: Sale): string[] {
+  return operations
+    .filter(
+      (op) =>
+        (op.type === "customer" && (op.payload.customer as Customer).id === sale.customerId) ||
+        (op.type === "product" &&
+          sale.items.some((item) => item.productId === (op.payload.product as Product).id)),
+    )
+    .map((op) => op.id);
+}
+
+function syncConflictMessage(error: unknown): string {
+  if (error instanceof Error && /migration 001[34]/.test(error.message)) return error.message;
+  return getOperationErrorMessage(error, "sincronizar o registro pendente");
+}
+
+function isStoreSettingsOperation(operation: OutboxOperation): boolean {
+  return (
+    operation.type === "store_name" ||
+    operation.type === "store_logo" ||
+    operation.type === "catalog_settings"
+  );
 }
 
 export function AppProvider({ children }: Readonly<{ children: React.ReactNode }>) {
@@ -1674,9 +2217,11 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
   const pendingOperationsRef = useRef<OutboxOperation[]>([]);
   const [isSyncing, setIsSyncing] = useState(false);
   const syncInFlight = useRef(false);
+  const [visibilityNow, setVisibilityNow] = useState(() => Date.now());
   const applyOperationsState = useCallback((operations: OutboxOperation[]) => {
     pendingOperationsRef.current = operations;
     setPendingOperations(operations);
+    setVisibilityNow(Date.now());
   }, []);
   const [processingMessage, setProcessingMessage] = useState("Processando...");
   const withProcessing = useCallback(async <T,>(message: string, operation: () => Promise<T>) => {
@@ -1690,6 +2235,21 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       setProcessingCount((count) => Math.max(0, count - 1));
     }
   }, []);
+  /**
+   * Mutação local-first: sem overlay bloqueante (resposta instantânea),
+   * mas com a mesma tradução de erro em português do withProcessing
+   * para o que falha já no aparelho (offline, validação local, fila).
+   */
+  const localFirst = useCallback(
+    async <T,>(operation: string, run: () => Promise<T>): Promise<T> => {
+      try {
+        return await run();
+      } catch (error) {
+        throw new Error(getOperationErrorMessage(error, operation));
+      }
+    },
+    [],
+  );
   // Atualizações simultâneas (realtime + voltar ao app + pull-to-refresh)
   // são agrupadas: sem isso, várias recargas seguidas trocam os dados da
   // lista no meio do gesto e a rolagem parece travar/pular.
@@ -1723,6 +2283,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
               const withPending = applyPendingOverlay(
                 cached,
                 pendingOperationsRef.current.filter((op) => op.storeId === storeId),
+                isOnlineRef.current,
               );
               setStoreData((current) =>
                 current[storeId] ? current : { ...current, [storeId]: withPending },
@@ -1745,6 +2306,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
                 [storeId]: applyPendingOverlay(
                   data,
                   pendingOperationsRef.current.filter((op) => op.storeId === storeId),
+                  isOnlineRef.current,
                 ),
               }));
               setStoreDataError(undefined);
@@ -1793,7 +2355,9 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
     ): Promise<RefreshOutcome> => {
       const result = await loadUser(userId);
       setCurrentUser(result.user);
-      setStores(result.stores);
+      setStores(
+        applyStoreOverlay(result.stores, pendingOperationsRef.current, isOnlineRef.current),
+      );
       const savedStore = await AsyncStorage.getItem("vitrine-facil-active-store");
       const nextStore =
         savedStore && result.stores.some((store) => store.id === savedStore)
@@ -1932,6 +2496,38 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
     }
   }, [activeStoreId, currentUserId, refreshStore, refreshUser]);
 
+  /** Conflito visível persistido (validação/aviso), sem retry automático. */
+  const persistConflict = useCallback(
+    async (id: string, message: string) => {
+      applyOperationsState(markOperationConflict(pendingOperationsRef.current, id, message));
+      await updateOutboxOperation(id, { status: "conflict", lastError: message }).catch(
+        () => undefined,
+      );
+    },
+    [applyOperationsState],
+  );
+
+  /** Falha de rede: volta a pendente com backoff e para a rodada. */
+  const persistNetworkRetry = useCallback(
+    async (operation: OutboxOperation) => {
+      const attempts = operation.attempts + 1;
+      const nextRetryAt = Date.now() + backoffDelayMs(attempts);
+      applyOperationsState(
+        pendingOperationsRef.current.map((item) =>
+          item.id === operation.id
+            ? { ...item, status: "pending" as const, attempts, nextRetryAt }
+            : item,
+        ),
+      );
+      await updateOutboxOperation(operation.id, {
+        status: "pending",
+        attempts,
+        nextRetryAt,
+      }).catch(() => undefined);
+    },
+    [applyOperationsState],
+  );
+
   /**
    * Motor de sincronização: envia a fila em ordem, uma operação por
    * vez, respeitando dependência e backoff. Rede fora = volta para
@@ -1943,6 +2539,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
     syncInFlight.current = true;
     setIsSyncing(true);
     const affectedStores = new Set<string>();
+    let affectedStoreSettings = false;
     try {
       for (;;) {
         const operation = nextSendableOperation(pendingOperationsRef.current, Date.now());
@@ -1952,44 +2549,28 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         );
         applyOperationsState(syncing);
         await updateOutboxOperation(operation.id, { status: "syncing" }).catch(() => undefined);
+        let warning: string | undefined;
         try {
-          await sendOutboxOperation(operation);
+          warning = await sendOutboxOperation(operation);
         } catch (error) {
           if (isNetworkError(error)) {
-            const attempts = operation.attempts + 1;
-            const nextRetryAt = Date.now() + backoffDelayMs(attempts);
-            applyOperationsState(
-              pendingOperationsRef.current.map((item) =>
-                item.id === operation.id
-                  ? { ...item, status: "pending" as const, attempts, nextRetryAt }
-                  : item,
-              ),
-            );
-            await updateOutboxOperation(operation.id, {
-              status: "pending",
-              attempts,
-              nextRetryAt,
-            }).catch(() => undefined);
+            await persistNetworkRetry(operation);
             break;
           }
-          const message =
-            error instanceof Error && error.message.includes("migration 0013")
-              ? error.message
-              : getOperationErrorMessage(error, "sincronizar o registro pendente");
-          applyOperationsState(
-            pendingOperationsRef.current.map((item) =>
-              item.id === operation.id
-                ? { ...item, status: "conflict" as const, lastError: message }
-                : item,
-            ),
-          );
-          await updateOutboxOperation(operation.id, {
-            status: "conflict",
-            lastError: message,
-          }).catch(() => undefined);
+          const message = syncConflictMessage(error);
+          await persistConflict(operation.id, message);
+          continue;
+        }
+        if (warning) {
+          // Salvamento principal entrou, etapa acompanhante falhou
+          // (foto/código/cópia pública): conflito visível com o aviso,
+          // edição local permanece e "Tentar agora" reenvia sem duplicar.
+          await persistConflict(operation.id, warning);
+          affectedStores.add(operation.storeId);
           continue;
         }
         affectedStores.add(operation.storeId);
+        if (isStoreSettingsOperation(operation)) affectedStoreSettings = true;
         applyOperationsState(
           pendingOperationsRef.current.filter((item) => item.id !== operation.id),
         );
@@ -2001,28 +2582,58 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       // Versão oficial do servidor substitui a otimista nas lojas
       // que sincronizaram algo nesta rodada.
       affectedStores.forEach((storeId) => void refreshStore(storeId, "background"));
+      if (affectedStoreSettings && currentUserId) refreshUserInBackground(currentUserId);
     }
-  }, [applyOperationsState, refreshStore]);
+  }, [
+    applyOperationsState,
+    refreshStore,
+    refreshUserInBackground,
+    currentUserId,
+    persistConflict,
+    persistNetworkRetry,
+  ]);
 
-  /** Enfileira uma mutação offline e aplica o resultado na hora. */
+  /**
+   * Enfileira uma mutação local-first e aplica o resultado na hora.
+   * Online, dispara a sincronização em segundo plano imediatamente —
+   * a tela já respondeu, ninguém espera a rede. Operações sobre o
+   * mesmo registro encadeiam dependência: editar depois de criar (ou
+   * excluir depois de editar) nunca sai de ordem, mesmo com backoff.
+   */
   const enqueueOperation = useCallback(
     async (operation: OutboxOperation): Promise<void> => {
-      await insertOutboxOperation(operation);
-      const operations = [...pendingOperationsRef.current, operation];
+      const previousSameEntity = [...pendingOperationsRef.current]
+        .reverse()
+        .find((op) => operationEntityKey(op) === operationEntityKey(operation));
+      const dependencies = [
+        ...new Set([
+          ...operationDependencies(operation),
+          ...(previousSameEntity ? [previousSameEntity.id] : []),
+        ]),
+      ];
+      const queued: OutboxOperation = {
+        ...operation,
+        dependsOn: dependencies.length > 0 ? dependencies : null,
+      };
+      await insertOutboxOperation(queued);
+      const operations = [...pendingOperationsRef.current, queued];
       applyOperationsState(operations);
       setStoreData((current) => {
-        const data = current[operation.storeId];
+        const data = current[queued.storeId];
         if (!data) return current;
         return {
           ...current,
-          [operation.storeId]: applyPendingOverlay(
+          [queued.storeId]: applyPendingOverlay(
             data,
-            operations.filter((op) => op.storeId === operation.storeId),
+            operations.filter((op) => op.storeId === queued.storeId),
+            isOnlineRef.current,
           ),
         };
       });
+      setStores((current) => applyStoreOverlay(current, operations, isOnlineRef.current));
+      if (isOnlineRef.current) void syncOutbox();
     },
-    [applyOperationsState],
+    [applyOperationsState, syncOutbox],
   );
 
   // Fila do usuário logado: carrega ao entrar e sincroniza quando dá.
@@ -2034,7 +2645,8 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         if (!mounted) return;
         applyOperationsState(operations);
         // Pendência de abertura anterior volta a aparecer nas telas.
-        setStoreData((current) => overlayAllStores(current, operations));
+        setStoreData((current) => overlayAllStores(current, operations, isOnlineRef.current));
+        setStores((current) => applyStoreOverlay(current, operations, isOnlineRef.current));
         void syncOutbox();
       })
       .catch((error) => console.error("Falha ao carregar fila offline", error));
@@ -2066,6 +2678,28 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
     );
     return () => clearTimeout(timer);
   }, [pendingOperations, syncOutbox]);
+
+  // Transparência: quando uma operação invisível cruza o limiar de
+  // 8s sem confirmar, selo e faixa aparecem — um único redesenho
+  // agendado, sem polling. Reaplicar o overlay é idempotente e só
+  // atualiza as flags de visibilidade.
+  useEffect(() => {
+    const at = nextVisibilityAt(pendingOperations, Date.now(), isOnline);
+    if (!at) return;
+    const timer = setTimeout(
+      () => {
+        setStoreData((current) =>
+          overlayAllStores(current, pendingOperationsRef.current, isOnlineRef.current),
+        );
+        setStores((current) =>
+          applyStoreOverlay(current, pendingOperationsRef.current, isOnlineRef.current),
+        );
+        setVisibilityNow(Date.now());
+      },
+      Math.max(at - Date.now(), 0) + 50,
+    );
+    return () => clearTimeout(timer);
+  }, [pendingOperations, isOnline]);
 
   /** Aplica sessão/lojas/dados do cache local (abertura instantânea). */
   const applyCachedSession = useCallback((cached: { session: SessionCache; data?: StoreData }) => {
@@ -2184,6 +2818,125 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       void supabase.removeChannel(channel);
     };
   }, [currentUser?.id, activeStoreId, refreshStore, refreshUserInBackground, scheduleRefresh]);
+
+  /**
+   * Reverte o otimista de uma loja a partir do cache local + fila
+   * restante (editar/excluir venda ainda na fila, descartar conflito):
+   * a tela desfaz na hora, sem esperar rede.
+   */
+  const revertStoreToCache = useCallback(
+    async (storeId: string, operations: OutboxOperation[]): Promise<boolean> => {
+      const cached = await readStoreCache(storeId).catch(() => undefined);
+      if (!cached) return false;
+      setStoreData((current) => ({
+        ...current,
+        [storeId]: applyPendingOverlay(
+          cached,
+          operations.filter((op) => op.storeId === storeId),
+          isOnlineRef.current,
+        ),
+      }));
+      return true;
+    },
+    [],
+  );
+
+  /**
+   * Produto local-first (criar e editar): ID e variações nascem no
+   * aparelho, fotos novas são copiadas para a pasta persistente e
+   * semeadas no cache de exibição — aparecem na hora e sobem em
+   * segundo plano pela fila. Criar produto continua começando online
+   * (restrição aprovada); a resposta é que não espera mais a rede.
+   */
+  const saveProductLocalFirst = useCallback(
+    async (productId: string | null, input: ProductInput): Promise<string | undefined> =>
+      localFirst(productId ? "atualizar produto" : "salvar produto", async () => {
+        requireOnline(isOnlineRef.current);
+        if (!activeStoreId || !currentUser) return undefined;
+        const existing = productId
+          ? storeDataRef.current[activeStoreId]?.products.find((item) => item.id === productId)
+          : undefined;
+        const id = productId ?? createRequestId();
+        const variants = sortVariantsBySize(
+          input.variants.map((variant) => ({
+            ...variant,
+            id:
+              existing?.variants.find((item) => item.label === variant.label)?.id ??
+              (variant.id && variant.id.length >= 36 ? variant.id : createRequestId()),
+          })),
+        );
+        const removedIds = new Set((input.photoChanges?.removed ?? []).map((photo) => photo.id));
+        const keptPhotos = (existing?.photos ?? []).filter((photo) => !removedIds.has(photo.id));
+        const newPhotos: QueuedProductPhoto[] = [];
+        for (const [index, uri] of (input.photoChanges?.newUris ?? []).entries()) {
+          const photoId = createRequestId();
+          const path = `${activeStoreId}/${id}/${photoId}.jpg`;
+          const durableUri = await persistPendingUpload(uri, photoId);
+          await seedCachedImage("product-photos", path, durableUri);
+          newPhotos.push({
+            id: photoId,
+            path,
+            uri: durableUri,
+            position: (input.photoChanges?.keptCount ?? keptPhotos.length) + index,
+          });
+        }
+        const product: Product = {
+          id,
+          name: input.name.trim(),
+          category: input.category,
+          price: input.price,
+          cost: input.cost,
+          stock:
+            variants.length > 0
+              ? variants.reduce((sum, variant) => sum + variant.stock, 0)
+              : input.stock,
+          lowStockAt: input.lowStockAt,
+          color: input.color ?? null,
+          size: null,
+          variants,
+          barcode: input.barcode ?? null,
+          photos: [
+            ...keptPhotos,
+            ...newPhotos.map((photo) => ({
+              id: photo.id,
+              path: photo.path,
+              position: photo.position,
+              url: photo.uri,
+            })),
+          ],
+          visibleInCatalog: input.visibleInCatalog,
+          pendingSync: true,
+        };
+        await enqueueOperation({
+          id: createRequestId(),
+          storeId: activeStoreId,
+          userId: currentUser.id,
+          type: "product",
+          payload: {
+            product,
+            isNew: productId === null,
+            catalogEnabled:
+              stores.find((store) => store.id === activeStoreId)?.catalogEnabled === true,
+            input: {
+              ...input,
+              variants,
+              photoChanges: {
+                newUris: [],
+                newPhotos,
+                removed: input.photoChanges?.removed ?? [],
+                keptCount: input.photoChanges?.keptCount ?? keptPhotos.length,
+              },
+            },
+          },
+          status: "pending",
+          attempts: 0,
+          nextRetryAt: 0,
+          createdAt: Date.now(),
+        });
+        return undefined;
+      }),
+    [activeStoreId, currentUser, enqueueOperation, localFirst, stores],
+  );
 
   const activeData = storeData[activeStoreId ?? ""] ?? emptyData;
   const isStoreDataReady = !activeStoreId || Boolean(storeData[activeStoreId]);
@@ -2329,6 +3082,10 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         }),
       addStore: (name, logoUri) =>
         withProcessing("Cadastrando loja...", async () => {
+          // Exceção documentada ao local-first: criar loja envolve
+          // vínculo de dono/membro e permissões no servidor; sem o ID
+          // oficial não há onde pendurar dados nem fila por loja.
+          // Continua online e síncrono, como conta/login.
           requireOnline(isOnlineRef.current);
           if (!currentUser || !name.trim()) return;
           const { data: storeId, error } = await supabase.rpc("create_store", {
@@ -2349,279 +3106,264 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         // plano; trocar de loja não fica preso esperando a rede.
         void refreshStore(storeId);
       },
-      addProduct: (product) =>
-        withProcessing("Salvando produto...", async () => {
-          requireOnline(isOnlineRef.current);
-          if (!activeStoreId) return undefined;
-          const catalogEnabled =
-            stores.find((store) => store.id === activeStoreId)?.catalogEnabled === true;
-          return saveProductWithWarnings(
-            activeStoreId,
-            null,
-            product,
-            catalogEnabled,
-            refreshStore,
-          );
-        }),
+      addProduct: (product) => saveProductLocalFirst(null, product),
       deleteProduct: (productId) =>
-        withProcessing("Excluindo produto...", async () => {
+        localFirst("excluir produto", async () => {
           requireOnline(isOnlineRef.current);
-          const { data: photoRows } = await supabase
-            .from("product_photos")
-            .select("storage_path")
-            .eq("product_id", productId);
-          const { error } = await supabase
-            .from("products")
-            .delete()
-            .eq("id", productId)
-            .eq("store_id", activeStoreId ?? "");
-          if (error) throw error;
-          // As linhas de product_photos caem em cascata; os arquivos do
-          // Storage precisam ser removidos explicitamente.
-          if (photoRows && photoRows.length > 0) {
-            await supabase.storage
-              .from("product-photos")
-              .remove(photoRows.map((row) => row.storage_path));
-            await Promise.all(
-              photoRows.map((row) => removeCachedImage("product-photos", row.storage_path)),
-            );
-          }
-          // Cópias públicas do produto também saem; falhar aqui não
-          // desfaz a exclusão, vira aviso (bucket ausente sem catálogo
-          // é silêncio: migration pendente não é erro da usuária).
-          let catalogWarning: string | undefined;
-          if (activeStoreId) {
-            const catalogEnabled =
-              stores.find((store) => store.id === activeStoreId)?.catalogEnabled === true;
-            try {
-              await removeCatalogPrefix(catalogProductPrefix(activeStoreId, productId));
-            } catch (catalogError) {
-              if (catalogEnabled || !isMissingCatalogSchema(catalogError)) {
-                catalogWarning = `O produto foi excluído, mas as fotos públicas dele não foram apagadas do catálogo. Desligue e ligue o catálogo para limpar. Motivo: ${errorReason(catalogError)}`;
-              }
-            }
-            await refreshStore(activeStoreId);
-          }
-          return catalogWarning;
+          if (!activeStoreId || !currentUser) return undefined;
+          await enqueueOperation({
+            id: createRequestId(),
+            storeId: activeStoreId,
+            userId: currentUser.id,
+            type: "product_delete",
+            payload: {
+              productId,
+              catalogEnabled:
+                stores.find((store) => store.id === activeStoreId)?.catalogEnabled === true,
+            },
+            status: "pending",
+            attempts: 0,
+            nextRetryAt: 0,
+            createdAt: Date.now(),
+          });
+          return undefined;
         }),
-      updateProduct: (productId, product) =>
-        withProcessing("Atualizando produto...", async () => {
-          requireOnline(isOnlineRef.current);
-          if (!activeStoreId) return undefined;
-          const catalogEnabled =
-            stores.find((store) => store.id === activeStoreId)?.catalogEnabled === true;
-          return saveProductWithWarnings(
-            activeStoreId,
-            productId,
-            product,
-            catalogEnabled,
-            refreshStore,
-          );
-        }),
+      updateProduct: (productId, product) => saveProductLocalFirst(productId, product),
       updateStoreName: (storeId, name) =>
-        withProcessing("Atualizando loja...", async () => {
+        localFirst("atualizar loja", async () => {
           requireOnline(isOnlineRef.current);
-          const { error } = await supabase
-            .from("stores")
-            .update({ name: name.trim() })
-            .eq("id", storeId);
-          if (error) throw error;
-          if (currentUser) await refreshUser(currentUser.id);
+          if (!currentUser || !name.trim()) return;
+          await enqueueOperation({
+            id: createRequestId(),
+            storeId,
+            userId: currentUser.id,
+            type: "store_name",
+            payload: {
+              name: name.trim(),
+              previousStore: stores.find((store) => store.id === storeId),
+            },
+            status: "pending",
+            attempts: 0,
+            nextRetryAt: 0,
+            createdAt: Date.now(),
+          });
         }),
       updateStoreLogo: (storeId, logoUri) =>
-        withProcessing("Enviando logo...", async () => {
+        localFirst("enviar logo", async () => {
           requireOnline(isOnlineRef.current);
           if (!currentUser) return undefined;
-          const { data: existingStore, error: existingStoreError } = await supabase
-            .from("stores")
-            .select("logo_path")
-            .eq("id", storeId)
-            .single();
-          if (existingStoreError) throw existingStoreError;
-          const newPath = await attachStoreLogo(currentUser.id, storeId, logoUri);
-          if (existingStore.logo_path && existingStore.logo_path !== newPath) {
-            // A logo nova já está ativa; falhar ao remover a antiga não
-            // deve desfazer a troca (o arquivo órfão pode ser limpo depois).
-            await supabase.storage.from("store-logos").remove([existingStore.logo_path]);
-            await removeCachedImage("store-logos", existingStore.logo_path);
-          }
-          // Catálogo ligado: a cópia pública da logo acompanha a troca.
-          let catalogWarning: string | undefined;
-          const catalogEnabled =
-            stores.find((store) => store.id === storeId)?.catalogEnabled === true;
-          if (catalogEnabled) {
-            try {
-              await syncCatalogLogo(storeId, newPath);
-            } catch (catalogError) {
-              catalogWarning = catalogSyncWarning(catalogError);
-            }
-          }
-          await refreshUser(currentUser.id);
-          return catalogWarning;
+          const operationId = createRequestId();
+          const logoPath = `${currentUser.id}/${storeId}/logo-${operationId}.jpg`;
+          const durableUri = await persistPendingUpload(logoUri, `logo-${operationId}`);
+          await seedCachedImage("store-logos", logoPath, durableUri);
+          const store = stores.find((item) => item.id === storeId);
+          await enqueueOperation({
+            id: operationId,
+            storeId,
+            userId: currentUser.id,
+            type: "store_logo",
+            payload: {
+              logoPath,
+              logoUri: durableUri,
+              previousLogoPath: store?.logoPath ?? null,
+              previousStore: store,
+              catalogEnabled: store?.catalogEnabled === true,
+            },
+            status: "pending",
+            attempts: 0,
+            nextRetryAt: 0,
+            createdAt: Date.now(),
+          });
+          return undefined;
         }),
       updateCatalogSettings: (storeId, settings) =>
-        withProcessing("Salvando catálogo...", async () => {
+        localFirst("salvar catálogo", async () => {
           requireOnline(isOnlineRef.current);
-          const { slug, phoneDigits } = validateCatalogSettings(settings);
-          const { data, error } = await supabase
-            .from("stores")
-            .update({
-              slug: slug || null,
-              catalog_enabled: settings.catalogEnabled,
-              catalog_whatsapp: phoneDigits,
-              catalog_stock_display: settings.catalogStockDisplay,
-            })
-            .eq("id", storeId)
-            .select("id, logo_path");
-          if (error) throw catalogSettingsError(error);
-          if (!data?.length) {
-            // RLS: só quem criou a loja altera a linha dela; membro sem
-            // ser dono atualiza zero linhas, sem erro do banco.
-            throw new Error(
-              "Só quem criou a loja pode alterar o catálogo dela. Peça para a dona da loja fazer essa configuração.",
-            );
-          }
-          // Configuração salva: sincronizar as cópias públicas. Falha
-          // aqui vira aviso, nunca desfaz o que foi salvo.
-          let catalogWarning: string | undefined;
-          try {
-            if (settings.catalogEnabled) {
-              await syncAllCatalogPhotos(storeId, data[0].logo_path);
-            } else {
-              await removeCatalogPrefix(catalogStorePrefix(storeId));
-            }
-          } catch (catalogError) {
-            catalogWarning = settings.catalogEnabled
-              ? catalogSyncWarning(catalogError)
-              : `O catálogo foi desligado, mas as fotos públicas não foram apagadas. Salve de novo para tentar outra vez. Motivo: ${errorReason(catalogError)}`;
-          }
-          if (currentUser) await refreshUser(currentUser.id);
-          return catalogWarning;
+          if (!currentUser) return undefined;
+          // Validação de formato é imediata; apelido em uso só o
+          // servidor sabe e vira conflito visível na sincronização.
+          validateCatalogSettings(settings);
+          await enqueueOperation({
+            id: createRequestId(),
+            storeId,
+            userId: currentUser.id,
+            type: "catalog_settings",
+            payload: {
+              settings,
+              previousStore: stores.find((store) => store.id === storeId),
+            },
+            status: "pending",
+            attempts: 0,
+            nextRetryAt: 0,
+            createdAt: Date.now(),
+          });
+          return undefined;
         }),
       updateEntry: (entryId, entry) =>
-        withProcessing("Atualizando movimentação...", async () => {
+        localFirst("atualizar movimentação", async () => {
           requireOnline(isOnlineRef.current);
-          const { data, error } = await supabase
-            .from("finance_entries")
-            .update({ description: entry.description.trim(), amount: entry.amount })
-            .eq("id", entryId)
-            .eq("store_id", activeStoreId ?? "")
-            .is("sale_id", null)
-            .select("id");
-          if (error) throw error;
-          if (!data?.length)
+          if (!activeStoreId || !currentUser) return;
+          const existing = storeDataRef.current[activeStoreId]?.entries.find(
+            (item) => item.id === entryId,
+          );
+          if (!existing) throw new Error("Movimentação não encontrada nesta loja.");
+          if (existing.saleId) {
             throw new Error(
               "Esta movimentação está vinculada a uma venda e só pode ser alterada editando a venda.",
             );
-          if (activeStoreId) await refreshStore(activeStoreId);
+          }
+          await enqueueOperation({
+            id: createRequestId(),
+            storeId: activeStoreId,
+            userId: currentUser.id,
+            type: "finance_entry_update",
+            payload: {
+              entry: { ...existing, description: entry.description.trim(), amount: entry.amount },
+            },
+            status: "pending",
+            attempts: 0,
+            nextRetryAt: 0,
+            createdAt: Date.now(),
+          });
         }),
       deleteEntry: (entryId) =>
-        withProcessing("Excluindo movimentação...", async () => {
+        localFirst("excluir movimentação", async () => {
           requireOnline(isOnlineRef.current);
-          const { data, error } = await supabase
-            .from("finance_entries")
-            .delete()
-            .eq("id", entryId)
-            .eq("store_id", activeStoreId ?? "")
-            .is("sale_id", null)
-            .select("id");
-          if (error) throw error;
-          if (!data?.length)
+          if (!activeStoreId || !currentUser) return;
+          const existing = storeDataRef.current[activeStoreId]?.entries.find(
+            (item) => item.id === entryId,
+          );
+          if (existing?.saleId) {
             throw new Error(
               "Esta movimentação está vinculada a uma venda e só pode ser excluída excluindo a venda.",
             );
-          if (activeStoreId) await refreshStore(activeStoreId);
+          }
+          await enqueueOperation({
+            id: createRequestId(),
+            storeId: activeStoreId,
+            userId: currentUser.id,
+            type: "finance_entry_delete",
+            payload: { entryId },
+            status: "pending",
+            attempts: 0,
+            nextRetryAt: 0,
+            createdAt: Date.now(),
+          });
         }),
       addSale: (sale) =>
-        withProcessing("Salvando venda...", async () => {
+        localFirst("salvar venda", async () => {
           if (!activeStoreId || !currentUser) return false;
           const clientRequestId = sale.clientRequestId ?? createRequestId();
           const localSale: Sale = {
             ...sale,
             id: `local:${clientRequestId}`,
             clientRequestId,
-            pending: true,
+            pendingSync: true,
           };
-          const operation: OutboxOperation = {
+          const dependencies = saleDependencies(pendingOperationsRef.current, localSale);
+          await enqueueOperation({
             id: clientRequestId,
             storeId: activeStoreId,
             userId: currentUser.id,
             type: "sale",
             payload: { sale: localSale },
-            dependsOn:
-              pendingOperationsRef.current.find(
-                (op) =>
-                  op.type === "customer" &&
-                  (op.payload.customer as Customer).id === sale.customerId,
-              )?.id ?? null,
+            dependsOn: dependencies,
             status: "pending",
             attempts: 0,
             nextRetryAt: 0,
             createdAt: Date.now(),
-          };
-          if (!isOnlineRef.current) {
-            await enqueueOperation(operation);
-            return true;
-          }
-          const base = {
-            p_store_id: activeStoreId,
-            p_items: saleItemsPayload(sale),
-            p_payment: sale.payment,
-            p_client_request_id: clientRequestId,
-            p_customer_id: sale.customerId ?? null,
-            p_due_date: sale.dueDate ?? null,
-            p_sale_date: sale.date,
-          };
-          try {
-            let { error } = await supabase.rpc("create_sale_items", {
-              ...base,
-              p_already_realized: false,
-            });
-            if (error && isMissingOfflineSchema(error)) {
-              ({ error } = await supabase.rpc("create_sale_items", base));
-            }
-            if (error) throw error;
-          } catch (error) {
-            // Caiu a rede no meio: a venda entra na fila em vez de se
-            // perder; a idempotência evita duplicar se o servidor
-            // tiver gravado antes do timeout.
-            if (!isNetworkError(error)) throw error;
-            await enqueueOperation(operation);
-            return true;
-          }
-          await refreshStore(activeStoreId);
-          return false;
+          });
+          // true = ficou pendente visível (offline); online a fila é
+          // transparente e a tela não menciona sincronização.
+          return !isOnlineRef.current;
         }),
       updateSale: (saleId, sale) =>
-        withProcessing("Atualizando venda...", async () => {
+        localFirst("atualizar venda", async () => {
           requireOnline(isOnlineRef.current);
-          if (!activeStoreId) return;
-          const { error } = await supabase.rpc("update_sale_items", {
-            p_sale_id: saleId,
-            p_items: saleItemsPayload(sale),
-            p_payment: sale.payment,
-            p_customer_id: sale.customerId ?? null,
-            p_due_date: sale.dueDate ?? null,
-            p_sale_date: sale.date,
+          if (!activeStoreId || !currentUser) return;
+          // Venda ainda na fila: editar mexe na própria operação
+          // enfileirada (o ID do servidor ainda não existe).
+          const queuedSale = pendingOperationsRef.current.find(
+            (op) => op.type === "sale" && (op.payload.sale as Sale).id === saleId,
+          );
+          if (queuedSale) {
+            const previous = queuedSale.payload.sale as Sale;
+            const merged: Sale = {
+              ...sale,
+              id: previous.id,
+              clientRequestId: previous.clientRequestId,
+              amountPaid: previous.amountPaid,
+              payments: previous.payments,
+              pendingSync: true,
+            };
+            const operations = pendingOperationsRef.current.map((op) =>
+              op.id === queuedSale.id ? { ...op, payload: { sale: merged } } : op,
+            );
+            applyOperationsState(operations);
+            await updateOutboxOperation(queuedSale.id, { payload: { sale: merged } }).catch(
+              () => undefined,
+            );
+            await revertStoreToCache(activeStoreId, operations);
+            if (isOnlineRef.current) void syncOutbox();
+            return;
+          }
+          const existing = storeDataRef.current[activeStoreId]?.sales.find(
+            (item) => item.id === saleId,
+          );
+          await enqueueOperation({
+            id: createRequestId(),
+            storeId: activeStoreId,
+            userId: currentUser.id,
+            type: "sale_update",
+            payload: {
+              sale: {
+                ...sale,
+                id: saleId,
+                amountPaid: existing?.amountPaid ?? sale.amountPaid,
+                payments: existing?.payments ?? sale.payments,
+              },
+            },
+            status: "pending",
+            attempts: 0,
+            nextRetryAt: 0,
+            createdAt: Date.now(),
           });
-          if (error) throw error;
-          await refreshStore(activeStoreId);
         }),
       deleteSale: (saleId) =>
-        withProcessing("Excluindo venda...", async () => {
+        localFirst("excluir venda", async () => {
           requireOnline(isOnlineRef.current);
-          if (!activeStoreId) return;
-          const { error } = await supabase.rpc("delete_sale", { p_sale_id: saleId });
-          if (error) throw error;
-          await refreshStore(activeStoreId);
+          if (!activeStoreId || !currentUser) return;
+          // Venda ainda na fila: excluir é tirar a operação da fila
+          // (ela nunca existiu no servidor) e reverter o otimista.
+          const queuedSale = pendingOperationsRef.current.find(
+            (op) => op.type === "sale" && (op.payload.sale as Sale).id === saleId,
+          );
+          if (queuedSale) {
+            const remaining = pendingOperationsRef.current.filter((op) => op.id !== queuedSale.id);
+            applyOperationsState(remaining);
+            await deleteOutboxOperation(queuedSale.id).catch(() => undefined);
+            await revertStoreToCache(activeStoreId, remaining);
+            return;
+          }
+          await enqueueOperation({
+            id: createRequestId(),
+            storeId: activeStoreId,
+            userId: currentUser.id,
+            type: "sale_delete",
+            payload: { saleId },
+            status: "pending",
+            attempts: 0,
+            nextRetryAt: 0,
+            createdAt: Date.now(),
+          });
         }),
       addCustomer: (customer) =>
-        withProcessing("Salvando cliente...", async () => {
+        localFirst("salvar cliente", async () => {
           if (!activeStoreId || !currentUser) throw new Error("Nenhuma loja ativa.");
-          // ID gerado no aparelho vira a PK: reenvio offline colide e
-          // é tratado como já criado, sem trocar ID depois.
+          // ID gerado no aparelho vira a PK: reenvio colide e é
+          // tratado como já criado, sem trocar ID depois.
           const created: Customer = { id: createRequestId(), ...customerPayload(customer) };
-          const operation: OutboxOperation = {
+          await enqueueOperation({
             id: created.id,
             storeId: activeStoreId,
             userId: currentUser.id,
@@ -2631,61 +3373,55 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             attempts: 0,
             nextRetryAt: 0,
             createdAt: Date.now(),
-          };
-          if (!isOnlineRef.current) {
-            await enqueueOperation(operation);
-            return { ...created, pending: true };
-          }
-          try {
-            const { data, error } = await supabase
-              .from("customers")
-              .insert({ id: created.id, store_id: activeStoreId, ...customerPayload(customer) })
-              .select("id, name, phone, notes")
-              .single();
-            if (error) throw error;
-            await refreshStore(activeStoreId);
-            return data as Customer;
-          } catch (error) {
-            if (!isNetworkError(error)) throw error;
-            await enqueueOperation(operation);
-            return { ...created, pending: true };
-          }
+          });
+          return { ...created, pending: !isOnlineRef.current, pendingSync: true };
         }),
       updateCustomer: (customerId, customer) =>
-        withProcessing("Atualizando cliente...", async () => {
+        localFirst("atualizar cliente", async () => {
           requireOnline(isOnlineRef.current);
-          const { data, error } = await supabase
-            .from("customers")
-            .update(customerPayload(customer))
-            .eq("id", customerId)
-            .eq("store_id", activeStoreId ?? "")
-            .select("id");
-          if (error) throw error;
-          assertCustomerFound(data);
-          if (activeStoreId) await refreshStore(activeStoreId);
+          if (!activeStoreId || !currentUser) return;
+          await enqueueOperation({
+            id: createRequestId(),
+            storeId: activeStoreId,
+            userId: currentUser.id,
+            type: "customer_update",
+            payload: { customer: { id: customerId, ...customerPayload(customer) } },
+            status: "pending",
+            attempts: 0,
+            nextRetryAt: 0,
+            createdAt: Date.now(),
+          });
         }),
       deleteCustomer: (customerId) =>
-        withProcessing("Excluindo cliente...", async () => {
+        localFirst("excluir cliente", async () => {
           requireOnline(isOnlineRef.current);
-          const { data, error } = await supabase
-            .from("customers")
-            .delete()
-            .eq("id", customerId)
-            .eq("store_id", activeStoreId ?? "")
-            .select("id");
-          if (error) throw error;
-          assertCustomerFound(data);
-          if (activeStoreId) await refreshStore(activeStoreId);
+          if (!activeStoreId || !currentUser) return;
+          await enqueueOperation({
+            id: createRequestId(),
+            storeId: activeStoreId,
+            userId: currentUser.id,
+            type: "customer_delete",
+            payload: { customerId },
+            status: "pending",
+            attempts: 0,
+            nextRetryAt: 0,
+            createdAt: Date.now(),
+          });
         }),
       registerSalePayment: (saleId, amount, method) =>
-        withProcessing("Registrando pagamento...", async () => {
+        localFirst("registrar pagamento", async () => {
           if (!activeStoreId || !currentUser) return { remaining: 0, pending: false };
           if (saleId.startsWith("local:")) {
             throw new Error(
               "Esta venda ainda está pendente de sincronização. Assim que ela enviar, você registra o pagamento.",
             );
           }
-          const operation: OutboxOperation = {
+          const remaining = optimisticPaymentBalance(
+            storeDataRef.current[activeStoreId],
+            saleId,
+            amount,
+          );
+          await enqueueOperation({
             id: createRequestId(),
             storeId: activeStoreId,
             userId: currentUser.id,
@@ -2695,39 +3431,11 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             attempts: 0,
             nextRetryAt: 0,
             createdAt: Date.now(),
-          };
-          const optimisticBalance = () =>
-            optimisticPaymentBalance(storeDataRef.current[activeStoreId], saleId, amount);
-          if (!isOnlineRef.current) {
-            await enqueueOperation(operation);
-            return { remaining: optimisticBalance(), pending: true };
-          }
-          try {
-            let { data, error } = await supabase.rpc("register_sale_payment", {
-              p_sale_id: saleId,
-              p_amount: amount,
-              p_method: method,
-              p_client_request_id: operation.id,
-              p_paid_date: new Date().toISOString().slice(0, 10),
-            });
-            if (error && isMissingOfflineSchema(error)) {
-              ({ data, error } = await supabase.rpc("register_sale_payment", {
-                p_sale_id: saleId,
-                p_amount: amount,
-                p_method: method,
-              }));
-            }
-            if (error) throw error;
-            await refreshStore(activeStoreId);
-            return { remaining: Number(data ?? 0), pending: false };
-          } catch (error) {
-            if (!isNetworkError(error)) throw error;
-            await enqueueOperation(operation);
-            return { remaining: optimisticBalance(), pending: true };
-          }
+          });
+          return { remaining, pending: !isOnlineRef.current };
         }),
       addEntry: (entry) =>
-        withProcessing("Salvando movimentação...", async () => {
+        localFirst("salvar movimentação", async () => {
           if (!activeStoreId || !currentUser) return false;
           const created: FinanceEntry = {
             id: createRequestId(),
@@ -2736,9 +3444,9 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             amount: entry.amount,
             date: new Date().toISOString(),
             saleId: null,
-            pending: true,
+            pendingSync: true,
           };
-          const operation: OutboxOperation = {
+          await enqueueOperation({
             id: created.id,
             storeId: activeStoreId,
             userId: currentUser.id,
@@ -2748,26 +3456,22 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             attempts: 0,
             nextRetryAt: 0,
             createdAt: Date.now(),
-          };
-          if (!isOnlineRef.current) {
-            await enqueueOperation(operation);
-            return true;
-          }
-          try {
-            await sendOutboxOperation(operation);
-          } catch (error) {
-            if (!isNetworkError(error)) throw error;
-            await enqueueOperation(operation);
-            return true;
-          }
-          await refreshStore(activeStoreId);
-          return false;
+          });
+          return !isOnlineRef.current;
         }),
       isOnline,
-      pendingOperations,
-      pendingCount: pendingOperations.length,
+      // Transparência: a UI só enxerga pendência real (offline,
+      // falha, conflito ou demora além do limiar). A fila interna
+      // completa continua existindo para sincronizar e bloquear o
+      // logout — invisível não é inexistente.
+      pendingOperations: visibleOperations(pendingOperations, visibilityNow, isOnline),
+      pendingCount: visibleOperations(pendingOperations, visibilityNow, isOnline).length,
       conflictCount: countConflicts(pendingOperations),
-      isSyncing,
+      isSyncing:
+        isSyncing &&
+        visibleOperations(pendingOperations, visibilityNow, isOnline).some(
+          (operation) => operation.status === "syncing",
+        ),
       syncNow: async () => {
         // Tentativa manual ignora o backoff.
         const reset = pendingOperationsRef.current.map((operation) =>
@@ -2806,19 +3510,54 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       },
       discardOperation: async (id) => {
         const operation = pendingOperationsRef.current.find((item) => item.id === id);
-        // Descartar um cliente também descarta a venda que depende
-        // dele: sem cliente ela nunca sincroniza.
-        const dependents = pendingOperationsRef.current.filter((item) => item.dependsOn === id);
-        const removedIds = new Set([id, ...dependents.map((item) => item.id)]);
-        applyOperationsState(
-          pendingOperationsRef.current.filter((item) => !removedIds.has(item.id)),
-        );
+        // Descartar também descarta quem depende dela (transitivo):
+        // sem o cliente, a venda nunca sincroniza; sem a criação, a
+        // edição seguinte também não.
+        const removedIds = new Set<string>([id]);
+        let grew = true;
+        while (grew) {
+          grew = false;
+          pendingOperationsRef.current.forEach((item) => {
+            const dependencies = operationDependencies(item);
+            if (!removedIds.has(item.id) && dependencies.some((dep) => removedIds.has(dep))) {
+              removedIds.add(item.id);
+              grew = true;
+            }
+          });
+        }
+        const remaining = pendingOperationsRef.current.filter((item) => !removedIds.has(item.id));
+        applyOperationsState(remaining);
         await Promise.all(
           [...removedIds].map((removedId) =>
             deleteOutboxOperation(removedId).catch(() => undefined),
           ),
         );
-        if (operation) await refreshStore(operation.storeId);
+        // Reverte o otimista a partir do cache local + fila restante:
+        // descartar offline também desfaz na tela, sem esperar rede.
+        if (operation) {
+          const reverted = await revertStoreToCache(operation.storeId, remaining);
+          if (!reverted) void refreshStore(operation.storeId, "background");
+          const previousStore = operation.payload.previousStore as Store | undefined;
+          if (previousStore) {
+            setStores((current) =>
+              applyStoreOverlay(
+                current.map((store) => (store.id === previousStore.id ? previousStore : store)),
+                remaining,
+                isOnlineRef.current,
+              ),
+            );
+          } else if (currentUser) {
+            refreshUserInBackground(currentUser.id);
+          }
+          // Arquivos de upload da operação descartada não ficam órfãos.
+          const input = operation.payload.input as ProductInput | undefined;
+          await Promise.all(
+            (input?.photoChanges?.newPhotos ?? []).map((photo) => removePendingUpload(photo.uri)),
+          );
+          if (operation.type === "store_logo") {
+            await removePendingUpload(String(operation.payload.logoUri));
+          }
+        }
       },
     }),
     [
@@ -2846,6 +3585,10 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       syncOutbox,
       enqueueOperation,
       applyOperationsState,
+      localFirst,
+      saveProductLocalFirst,
+      revertStoreToCache,
+      visibilityNow,
     ],
   );
   return (

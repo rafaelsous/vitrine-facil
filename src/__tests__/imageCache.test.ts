@@ -6,9 +6,12 @@ import {
   ensureCachedImage,
   imageCacheFileName,
   localImageUri,
+  persistPendingUpload,
   prefetchCachedImages,
   pruneImageCache,
   removeCachedImage,
+  removePendingUpload,
+  seedCachedImage,
 } from "../lib/imageCache";
 
 jest.mock("expo-file-system/legacy", () => ({
@@ -17,6 +20,7 @@ jest.mock("expo-file-system/legacy", () => ({
   makeDirectoryAsync: jest.fn(async () => undefined),
   downloadAsync: jest.fn(),
   moveAsync: jest.fn(async () => undefined),
+  copyAsync: jest.fn(async () => undefined),
   deleteAsync: jest.fn(async () => undefined),
   readDirectoryAsync: jest.fn(async () => []),
 }));
@@ -26,6 +30,7 @@ const fs = FileSystem as unknown as {
   makeDirectoryAsync: jest.Mock;
   downloadAsync: jest.Mock;
   moveAsync: jest.Mock;
+  copyAsync: jest.Mock;
   deleteAsync: jest.Mock;
   readDirectoryAsync: jest.Mock;
 };
@@ -41,6 +46,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   fs.makeDirectoryAsync.mockResolvedValue(undefined);
   fs.moveAsync.mockResolvedValue(undefined);
+  fs.copyAsync.mockResolvedValue(undefined);
   fs.deleteAsync.mockResolvedValue(undefined);
   fs.readDirectoryAsync.mockResolvedValue([]);
 });
@@ -181,5 +187,35 @@ describe("prefetchCachedImages — todas as fotos, não só a capa", () => {
       { bucket: "product-photos", path: "loja/p/sem-url.jpg" },
     ]);
     expect(fs.downloadAsync).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("upload pendente local-first", () => {
+  it("copia a foto escolhida para a pasta persistente e semeia o cache", async () => {
+    const durable = await persistPendingUpload("file:///cache/foto.jpg", "foto-1");
+    expect(durable).toBe("file:///docs/pending-uploads/foto-1.jpg");
+    expect(fs.copyAsync).toHaveBeenCalledWith({
+      from: "file:///cache/foto.jpg",
+      to: durable,
+    });
+    await seedCachedImage("product-photos", "loja/p/foto-1.jpg", durable);
+    expect(fs.copyAsync).toHaveBeenCalledWith({
+      from: durable,
+      to: localImageUri("product-photos", "loja/p/foto-1.jpg"),
+    });
+    // Semeada: exibição encontra o arquivo sem stat nem rede.
+    fs.getInfoAsync.mockClear();
+    await expect(cachedImageUri("product-photos", "loja/p/foto-1.jpg")).resolves.toBe(
+      localImageUri("product-photos", "loja/p/foto-1.jpg"),
+    );
+    expect(fs.getInfoAsync).not.toHaveBeenCalled();
+  });
+
+  it("removePendingUpload apaga o arquivo já sincronizado", async () => {
+    await removePendingUpload("file:///docs/pending-uploads/foto-1.jpg");
+    expect(fs.deleteAsync).toHaveBeenCalledWith("file:///docs/pending-uploads/foto-1.jpg", {
+      idempotent: true,
+    });
+    await removePendingUpload(undefined);
   });
 });

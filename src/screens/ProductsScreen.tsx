@@ -538,6 +538,11 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
               <Text className="mt-2 text-lg font-bold" style={{ color: colors.primaryText }}>
                 {money(product.price)}
               </Text>
+              {product.pending ? (
+                <Text className="mt-1 text-sm font-semibold" style={{ color: colors.warning }}>
+                  Pendente de sincronização
+                </Text>
+              ) : null}
             </View>
             <View className="items-end">
               <Text className="text-lg font-bold" style={{ color: stockColor }}>
