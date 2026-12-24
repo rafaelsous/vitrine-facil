@@ -27,6 +27,7 @@ module.exports = {
     "src/components/CollapsibleSection.tsx",
     "src/components/ListScreen.tsx",
     "src/components/ToggleRow.tsx",
+    "src/components/SyncStatus.tsx",
     "src/theme.ts",
   ],
 };

@@ -20,6 +20,7 @@ export function Field({
   autoComplete,
   returnKeyType,
   onSubmitEditing,
+  editable = true,
 }: Readonly<{
   label: string;
   value: string;
@@ -35,6 +36,7 @@ export function Field({
   autoComplete?: "email" | "password" | "name" | "off";
   returnKeyType?: "done" | "next" | "search";
   onSubmitEditing?: () => void;
+  editable?: boolean;
 }>) {
   const { isDark } = useApp();
   const colors = getThemeColors(isDark);
@@ -94,6 +96,7 @@ export function Field({
           textContentType={textContentType}
           returnKeyType={returnKeyType}
           onSubmitEditing={onSubmitEditing}
+          editable={editable}
           className="min-h-[56px] flex-1 py-3 text-base"
           style={{ color: colors.text }}
         />

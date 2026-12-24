@@ -29,6 +29,7 @@ import {
   EmptyState,
   Field,
   ListCountLabel,
+  offlineReason,
   formatIntegerInput,
   formatMoneyInput,
   money,
@@ -556,6 +557,7 @@ function SaleFormFooterBar({
   unitCount,
   total,
   editing,
+  offlineEditing = false,
   feedback,
   saving,
   isDark,
@@ -566,6 +568,8 @@ function SaleFormFooterBar({
   unitCount: number;
   total: number;
   editing: boolean;
+  /** Editar venda é online-only; registrar nova funciona offline. */
+  offlineEditing?: boolean;
   /** Aviso/erro da última tentativa, visível na própria tela. */
   feedback: string | null;
   saving: boolean;
@@ -620,13 +624,15 @@ function SaleFormFooterBar({
       ) : null}
       {/* Sem disabled por canSave: botão desabilitado não recebe o
           toque e a usuária fica sem saber o que falta. Tocar com
-          algo faltando mostra o motivo no aviso acima. */}
+          algo faltando mostra o motivo no aviso acima. Exceção:
+          editar venda offline, com o motivo escrito abaixo do par. */}
       <ActionButtonPair
         primary={{
           label: editing ? "Salvar edição" : "Confirmar venda",
           onPress: onConfirm,
-          disabled: saving,
+          disabled: saving || offlineEditing,
           loading: saving,
+          disabledReason: offlineReason(offlineEditing),
         }}
         secondary={{ label: "Cancelar", onPress: onCancel }}
       />
@@ -729,7 +735,9 @@ export function SaleFormModal({
   onClose: () => void;
   onSaved: () => void;
 }>) {
-  const { products, customers, addCustomer, addProduct, addSale, updateSale, isDark } = useApp();
+  const { products, customers, addCustomer, addProduct, addSale, updateSale, isDark, isOnline } =
+    useApp();
+  const offline = isOnline === false;
   const colors = getThemeColors(isDark);
   const insets = useSafeAreaInsets();
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -1033,20 +1041,23 @@ export function SaleFormModal({
     };
     setSaving(true);
     try {
+      let queued = false;
       if (editingSale) await updateSale(editingSale.id, sale);
-      else await addSale(sale);
+      else queued = await addSale(sale);
       // Fecha antes de avisar, para o sucesso nascer já na tela de
       // trás e ficar legível pelo tempo todo (ver ShareProductModal).
       // Dismiss junto: a lista atrás não pode herdar o foco/teclado.
       dismissKeyboard();
       onSaved();
       notifySuccess(
-        saleSuccessMessage({
-          editing: Boolean(editingSale),
-          isFiadoPayment,
-          total,
-          customerName: selectedCustomer?.name,
-        }),
+        queued
+          ? "Venda registrada sem conexão: será enviada quando houver internet."
+          : saleSuccessMessage({
+              editing: Boolean(editingSale),
+              isFiadoPayment,
+              total,
+              customerName: selectedCustomer?.name,
+            }),
       );
     } catch (error) {
       const message = errorMessage(
@@ -1196,6 +1207,7 @@ export function SaleFormModal({
           unitCount={cartQuantity(cart)}
           total={total}
           editing={Boolean(editingSale)}
+          offlineEditing={offline && Boolean(editingSale)}
           feedback={feedback}
           saving={saving}
           isDark={isDark}
@@ -1336,7 +1348,8 @@ export function SaleFormModal({
                   label: "Cadastrar",
                   accessibilityLabel: "Cadastrar produto e adicionar à venda",
                   onPress: () => void saveQuickProduct(),
-                  disabled: quickSaving,
+                  disabled: quickSaving || offline,
+                  disabledReason: offlineReason(offline),
                   loading: quickSaving,
                 }}
                 secondary={{

@@ -20,7 +20,7 @@ import { themeColors } from "../theme";
  * pull-to-refresh com erro em português.
  */
 const mockRefreshCurrentStore = jest.fn(async () => undefined);
-const mockAppState = { isDark: false, isRefreshing: false };
+const mockAppState = { isDark: false, isOnline: true, isRefreshing: false };
 
 jest.mock("../store/AppStore", () => ({
   useApp: () => ({
@@ -33,6 +33,7 @@ afterEach(async () => {
   await cleanup();
   jest.clearAllMocks();
   mockAppState.isRefreshing = false;
+  mockAppState.isOnline = true;
   mockRefreshCurrentStore.mockResolvedValue(undefined);
 });
 
@@ -146,6 +147,7 @@ describe("useCloseOnBlur", () => {
 });
 
 type CapturedControl = React.ReactElement<{
+  enabled: boolean;
   refreshing: boolean;
   onRefresh: () => Promise<void>;
   tintColor: string;
@@ -206,5 +208,15 @@ describe("useListRefreshControl", () => {
     expect(control.type).toBe(RefreshControl);
     await act(async () => control.props.onRefresh());
     expect(screen.getByLabelText("Erro: Não foi possível atualizar a lista.")).toBeTruthy();
+  });
+
+  it("offline o gesto fica desligado: sem disparo, sem spinner e sem erro", async () => {
+    mockAppState.isOnline = false;
+    mockAppState.isRefreshing = true;
+    const control = await renderRefreshProbe();
+    expect(control.props.enabled).toBe(false);
+    expect(control.props.refreshing).toBe(false);
+    await act(async () => control.props.onRefresh());
+    expect(mockRefreshCurrentStore).not.toHaveBeenCalled();
   });
 });

@@ -10,11 +10,15 @@ export function EmptyState({
   message,
   actionLabel,
   onAction,
+  actionDisabled = false,
+  actionDisabledReason,
 }: Readonly<{
   title: string;
   message: string;
   actionLabel?: string;
   onAction?: () => void;
+  actionDisabled?: boolean;
+  actionDisabledReason?: string;
 }>) {
   const { isDark } = useApp();
   const colors = getThemeColors(isDark);
@@ -32,7 +36,12 @@ export function EmptyState({
       </Text>
       {actionLabel && onAction ? (
         <View className="mt-5 w-full">
-          <Button label={actionLabel} onPress={onAction} />
+          <Button
+            label={actionLabel}
+            onPress={onAction}
+            disabled={actionDisabled}
+            disabledReason={actionDisabledReason}
+          />
         </View>
       ) : null}
     </Card>

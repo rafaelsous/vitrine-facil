@@ -88,6 +88,11 @@ function SaleHistoryRow({
             {" · "}
             {customerName ?? "Sem cliente"}
           </Text>
+          {sale.pending ? (
+            <Text className="mt-1 text-sm font-semibold" style={{ color: colors.warning }}>
+              Pendente de sincronização
+            </Text>
+          ) : null}
           {status ? (
             <Text className="mt-1 text-sm font-semibold" style={{ color: statusColor }}>
               {fiadoStatusLine(sale)}

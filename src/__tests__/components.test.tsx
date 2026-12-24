@@ -247,7 +247,7 @@ describe("SaleDetailModal", () => {
         onClose={jest.fn()}
         onEdit={onEdit}
         onDelete={jest.fn()}
-        onRegisterPayment={jest.fn(async () => 109.9)}
+        onRegisterPayment={jest.fn(async () => ({ remaining: 109.9, pending: false }))}
       />,
     );
     await fireEvent.press(screen.getByLabelText("Editar venda", { includeHiddenElements: true }));
@@ -290,7 +290,7 @@ describe("SaleDetailModal", () => {
       onClose: jest.fn(),
       onEdit: jest.fn(),
       onDelete: jest.fn(),
-      onRegisterPayment: jest.fn(async () => 0),
+      onRegisterPayment: jest.fn(async () => ({ remaining: 0, pending: false })),
     };
     const view = await render(<SaleDetailModal sale={sale} {...props} />);
     await fireEvent.press(screen.getByText("Registrar pagamento", { includeHiddenElements: true }));
@@ -307,5 +307,68 @@ describe("SaleDetailModal", () => {
     expect(dismiss).toHaveBeenCalled();
     expect(props.onClose).toHaveBeenCalledTimes(1);
     dismiss.mockRestore();
+  });
+
+  it("pagamento offline mostra selo no detalhe/histórico e sucesso avisa que será enviado", async () => {
+    const sale: Sale = {
+      id: "venda-3",
+      items: [
+        {
+          productId: "produto-1",
+          variantId: null,
+          variantLabel: null,
+          quantity: 1,
+          unitPrice: 100,
+          total: 100,
+        },
+      ],
+      productId: "produto-1",
+      quantity: 1,
+      total: 100,
+      payment: "Fiado",
+      date: "2026-12-22T12:00:00.000Z",
+      customerId: "cliente-1",
+      dueDate: "2027-01-29",
+      amountPaid: 60,
+      payments: [
+        {
+          id: "pag-pendente",
+          amount: 60,
+          method: "Pix",
+          paidAt: "2026-12-24T12:00:00.000Z",
+          pending: true,
+        },
+      ],
+    };
+    const onClose = jest.fn();
+    await render(
+      <SaleDetailModal
+        sale={sale}
+        isDark={false}
+        onClose={onClose}
+        onEdit={jest.fn()}
+        onDelete={jest.fn()}
+        onRegisterPayment={jest.fn(async () => ({ remaining: 0, pending: true }))}
+      />,
+    );
+    // Aviso no detalhe + selo na linha do histórico de pagamentos.
+    expect(
+      screen.getByTestId("sale-pending-payment", { includeHiddenElements: true }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Pendente de sincronização", { includeHiddenElements: true }),
+    ).toBeTruthy();
+    // Registrar o restante offline: sucesso avisa que será enviado e
+    // o detalhe continua aberto (não fecha como na quitação online).
+    await fireEvent.press(screen.getByText("Registrar pagamento", { includeHiddenElements: true }));
+    await fireEvent.press(
+      screen.getByLabelText("Confirmar pagamento", { includeHiddenElements: true }),
+    );
+    expect(
+      await screen.findByText(/Pagamento registrado sem conexão: será enviado/, {
+        includeHiddenElements: true,
+      }),
+    ).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

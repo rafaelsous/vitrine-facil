@@ -5,11 +5,17 @@ import { Check } from "lucide-react-native";
 import { getThemeColors } from "../theme";
 import { useApp } from "../store/AppStore";
 
+function chipOpacity(disabled: boolean, pressed: boolean): number {
+  if (disabled) return 0.55;
+  return pressed ? 0.82 : 1;
+}
+
 export function Chip({
   label,
   selected,
   onPress,
-}: Readonly<{ label: string; selected: boolean; onPress: () => void }>) {
+  disabled = false,
+}: Readonly<{ label: string; selected: boolean; onPress: () => void; disabled?: boolean }>) {
   const { isDark } = useApp();
   const colors = getThemeColors(isDark);
   const [pressed, setPressed] = useState(false);
@@ -19,7 +25,8 @@ export function Chip({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ selected }}
+      accessibilityState={{ selected, disabled }}
+      disabled={disabled}
       onPress={onPress}
       onPressIn={() => setPressed(true)}
       onPressOut={() => setPressed(false)}
@@ -28,7 +35,7 @@ export function Chip({
         backgroundColor: selected ? colors.primary : colors.surface,
         borderColor: selected ? colors.primary : colors.inputBorder,
         borderWidth: selected ? 2 : 1,
-        opacity: pressed ? 0.82 : 1,
+        opacity: chipOpacity(disabled, pressed),
       }}
     >
       {selected && <Check color={colors.onPrimary} size={16} />}

@@ -16,6 +16,8 @@ export type PhotoDraft = {
 type Props = {
   photos: PhotoDraft[];
   isDark: boolean;
+  /** Offline: foto sobe para o servidor, então adicionar/remover espera conexão. */
+  disabled?: boolean;
   onAddFromGallery: () => void;
   onAddFromCamera: () => void;
   onRemove: (photo: PhotoDraft) => void;
@@ -25,12 +27,16 @@ type Props = {
 export function ProductPhotosField({
   photos,
   isDark,
+  disabled = false,
   onAddFromGallery,
   onAddFromCamera,
   onRemove,
 }: Readonly<Props>) {
   const colors = getThemeColors(isDark);
   const atLimit = photos.length >= MAX_PRODUCT_PHOTOS;
+  let footerText = `${photos.length} de ${MAX_PRODUCT_PHOTOS} fotos`;
+  if (disabled) footerText = "Precisa de conexão para adicionar ou remover fotos.";
+  else if (atLimit) footerText = "Limite de fotos atingido. Remova uma para trocar.";
   return (
     <View className="mb-4">
       <Text className="mb-1 text-base font-semibold" style={{ color: colors.text }}>
@@ -70,6 +76,8 @@ export function ProductPhotosField({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Remover foto ${index + 1} do produto`}
+                accessibilityState={{ disabled }}
+                disabled={disabled}
                 onPress={() => onRemove(photo)}
                 className="absolute -right-1 -top-1 min-h-[36px] min-w-[36px] items-center justify-center rounded-full"
                 style={{ backgroundColor: colors.dangerBackground }}
@@ -82,19 +90,27 @@ export function ProductPhotosField({
       )}
       <View className="flex-row gap-3">
         <View className="flex-1">
-          <Button label="Galeria" secondary disabled={atLimit} onPress={onAddFromGallery} />
+          <Button
+            label="Galeria"
+            secondary
+            disabled={atLimit || disabled}
+            onPress={onAddFromGallery}
+          />
         </View>
         <View className="flex-1">
-          <Button label="Câmera" secondary disabled={atLimit} onPress={onAddFromCamera} />
+          <Button
+            label="Câmera"
+            secondary
+            disabled={atLimit || disabled}
+            onPress={onAddFromCamera}
+          />
         </View>
       </View>
       <View className="mt-2 flex-row items-center gap-2">
         <Images color={colors.muted} size={16} />
         <Camera color={colors.muted} size={16} />
         <Text className="text-sm" style={{ color: colors.muted }}>
-          {atLimit
-            ? "Limite de fotos atingido. Remova uma para trocar."
-            : `${photos.length} de ${MAX_PRODUCT_PHOTOS} fotos`}
+          {footerText}
         </Text>
       </View>
     </View>

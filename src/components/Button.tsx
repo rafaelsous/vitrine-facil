@@ -1,7 +1,37 @@
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { CloudOff } from "lucide-react-native";
 
 import { getThemeColors } from "../theme";
 import { useApp } from "../store/AppStore";
+
+/** Motivo curto e legível das ações que só funcionam online. */
+export const OFFLINE_DISABLED_REASON = "Precisa de conexão";
+
+/** Motivo offline pronto para disabledReason (undefined quando online). */
+export function offlineReason(offline: boolean): string | undefined {
+  return offline ? OFFLINE_DISABLED_REASON : undefined;
+}
+
+/**
+ * Explicação visível de ação desabilitada offline. Botão cinza sem
+ * motivo deixa a usuária sem saber se é defeito ou falta de internet:
+ * o motivo fica escrito junto da ação, não só no leitor de tela.
+ */
+export function OfflineHint({ text = OFFLINE_DISABLED_REASON }: Readonly<{ text?: string }>) {
+  const { isDark } = useApp();
+  const colors = getThemeColors(isDark);
+  return (
+    <View
+      accessibilityLiveRegion="polite"
+      className="mb-3 flex-row items-center justify-center gap-2"
+    >
+      <CloudOff color={colors.warning} size={18} />
+      <Text className="text-sm font-semibold" style={{ color: colors.warning }}>
+        {text}
+      </Text>
+    </View>
+  );
+}
 
 export function Button({
   label,
@@ -11,6 +41,8 @@ export function Button({
   disabled = false,
   loading = false,
   accessibilityLabel,
+  disabledReason,
+  showDisabledReason = true,
 }: Readonly<{
   label: string;
   onPress: () => void;
@@ -19,6 +51,10 @@ export function Button({
   disabled?: boolean;
   loading?: boolean;
   accessibilityLabel?: string;
+  /** Motivo visível + dica acessível quando desabilitado (ex.: offline). */
+  disabledReason?: string;
+  /** Par de ações mostra um motivo só abaixo dos dois botões. */
+  showDisabledReason?: boolean;
 }>) {
   const { isDark } = useApp();
   const colors = getThemeColors(isDark);
@@ -50,10 +86,11 @@ export function Button({
     textColor = colors.disabledText;
   }
 
-  return (
+  const button = (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityHint={isDisabled ? disabledReason : undefined}
       accessibilityState={{ disabled: isDisabled, busy: loading }}
       disabled={isDisabled}
       onPress={onPress}
@@ -73,6 +110,15 @@ export function Button({
       </Text>
     </Pressable>
   );
+  if (!isDisabled || !disabledReason || !showDisabledReason) return button;
+  return (
+    <View>
+      {button}
+      <View className="mt-2">
+        <OfflineHint text={disabledReason} />
+      </View>
+    </View>
+  );
 }
 
 type PairAction = {
@@ -82,6 +128,7 @@ type PairAction = {
   destructive?: boolean;
   disabled?: boolean;
   loading?: boolean;
+  disabledReason?: string;
 };
 
 /**
@@ -96,29 +143,46 @@ export function ActionButtonPair({
   primary,
   secondary,
 }: Readonly<{ primary: PairAction; secondary: PairAction }>) {
+  // Um motivo só abaixo do par (não um embaixo de cada botão): os
+  // dois desabilitados pelo mesmo motivo offline não duplicam o texto.
+  const reason =
+    (primary.disabled && primary.disabledReason) ||
+    (secondary.disabled && secondary.disabledReason) ||
+    undefined;
   return (
-    <View className="flex-row gap-3">
-      <View style={{ flex: 1.3 }}>
-        <Button
-          label={primary.label}
-          accessibilityLabel={primary.accessibilityLabel}
-          onPress={primary.onPress}
-          destructive={primary.destructive}
-          disabled={primary.disabled}
-          loading={primary.loading}
-        />
+    <View>
+      <View className="flex-row gap-3">
+        <View style={{ flex: 1.3 }}>
+          <Button
+            label={primary.label}
+            accessibilityLabel={primary.accessibilityLabel}
+            onPress={primary.onPress}
+            destructive={primary.destructive}
+            disabled={primary.disabled}
+            loading={primary.loading}
+            disabledReason={primary.disabledReason}
+            showDisabledReason={false}
+          />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Button
+            label={secondary.label}
+            accessibilityLabel={secondary.accessibilityLabel}
+            onPress={secondary.onPress}
+            destructive={secondary.destructive}
+            disabled={secondary.disabled}
+            loading={secondary.loading}
+            disabledReason={secondary.disabledReason}
+            showDisabledReason={false}
+            secondary
+          />
+        </View>
       </View>
-      <View style={{ flex: 1 }}>
-        <Button
-          label={secondary.label}
-          accessibilityLabel={secondary.accessibilityLabel}
-          onPress={secondary.onPress}
-          destructive={secondary.destructive}
-          disabled={secondary.disabled}
-          loading={secondary.loading}
-          secondary
-        />
-      </View>
+      {reason ? (
+        <View className="mt-2">
+          <OfflineHint text={reason} />
+        </View>
+      ) : null}
     </View>
   );
 }

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { TriangleAlert } from "lucide-react-native";
 
-import { Button, Card, Field, Screen, Title } from "../components/UI";
+import { Button, Card, Field, offlineReason, Screen, Title } from "../components/UI";
 import { StoreLogoPicker } from "../components/StoreLogoPicker";
 import { isSupabaseConfigured } from "../lib/supabase";
 
@@ -15,7 +15,8 @@ import { getThemeColors } from "../theme";
 type Errors = Partial<Record<"name" | "email" | "password" | "storeName", string>>;
 
 export function AuthScreen() {
-  const { registerUser, login, resetPassword, isDark } = useApp();
+  const { registerUser, login, resetPassword, isDark, isOnline } = useApp();
+  const offline = isOnline === false;
   const colors = getThemeColors(isDark);
   const [mode, setMode] = useState<"register" | "login">("login");
   const [name, setName] = useState("");
@@ -167,11 +168,19 @@ export function AuthScreen() {
             <StoreLogoPicker uri={logoUri} onChange={setLogoUri} optional />
           </>
         )}
-        <Button label={mode === "register" ? "Criar usuário e loja" : "Entrar"} onPress={submit} />
+        <Button
+          label={mode === "register" ? "Criar usuário e loja" : "Entrar"}
+          onPress={submit}
+          disabled={offline}
+          disabledReason={offlineReason(offline)}
+        />
         {mode === "login" && (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Esqueci minha senha"
+            accessibilityHint={offlineReason(offline)}
+            accessibilityState={{ disabled: offline }}
+            disabled={offline}
             onPress={() => void forgotPassword()}
             className="mt-2 min-h-[48px] items-center justify-center px-2"
           >

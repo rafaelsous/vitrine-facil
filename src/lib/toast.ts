@@ -102,7 +102,31 @@ export function notifyWarning(message: string) {
   notify("warning", message, 4500);
 }
 
-/** Mensagem amigável de um erro desconhecido, com texto reserva. */
+/**
+ * Mensagem amigável de um erro desconhecido, com texto reserva.
+ * Falha de rede vira o motivo real em português junto do texto
+ * reserva — nunca o erro cru em inglês ("Network request failed")
+ * nem o genérico sem causa.
+ */
 export function errorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
+  const message =
+    error instanceof Error ? error.message : ((error as { message?: string })?.message ?? "");
+  if (!message) return fallback;
+  const lower = message.toLowerCase();
+  if (lower.includes("precisa de conexão")) return message;
+  if (
+    lower.includes("network") ||
+    lower.includes("fetch") ||
+    lower.includes("offline") ||
+    lower.includes("timeout") ||
+    lower.includes("abort") ||
+    lower.includes("demorou demais") ||
+    lower.includes("unable to resolve host") ||
+    lower.includes("no internet") ||
+    lower.includes("err_internet_disconnected") ||
+    lower.includes("enotfound")
+  ) {
+    return `${fallback.replace(/\.$/, "")}: sem conexão com a internet. Conecte-se e tente novamente.`;
+  }
+  return error instanceof Error ? message : fallback;
 }

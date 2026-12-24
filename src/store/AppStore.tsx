@@ -30,6 +30,27 @@ import type { ProductPhoto } from "../lib/photos";
 import * as FileSystem from "expo-file-system/legacy";
 import { decode } from "base64-arraybuffer";
 import { ProcessingOverlay } from "../components/ProcessingOverlay";
+import NetInfo from "@react-native-community/netinfo";
+import {
+  backoffDelayMs,
+  conflictCount as countConflicts,
+  isMissingOfflineSchema,
+  isNetworkError,
+  nextSendableOperation,
+  type OutboxOperation,
+} from "../lib/outbox";
+import {
+  deleteOutboxOperation,
+  insertOutboxOperation,
+  loadOutboxOperations,
+  updateOutboxOperation,
+} from "../lib/outboxDb";
+import {
+  mergeRefreshOrigin,
+  shouldSurfaceRefreshError,
+  type RefreshOrigin,
+  type RefreshOutcome,
+} from "../lib/refreshError";
 
 /**
  * Cache de URLs assinadas (logo e fotos). Cada URL nova faz o React
@@ -140,6 +161,8 @@ export type Customer = {
   name: string;
   phone?: string | null;
   notes?: string | null;
+  /** Criado offline e ainda não confirmado pelo servidor (Fase 3b). */
+  pending?: boolean;
 };
 
 export type SalePayment = {
@@ -147,7 +170,12 @@ export type SalePayment = {
   amount: number;
   method: string;
   paidAt: string;
+  /** Registrado offline, aguardando sincronização (selo Pendente). */
+  pending?: boolean;
 };
+
+/** Resultado de registrar pagamento: saldo restante e se ficou na fila offline. */
+export type SalePaymentResult = { remaining: number; pending: boolean };
 
 export type SaleItem = {
   productId: string;
@@ -180,6 +208,8 @@ export type Sale = {
   /** Quanto já foi recebido desta venda. */
   amountPaid: number;
   payments: SalePayment[];
+  /** Registrada offline, aguardando sincronização (selo Pendente). */
+  pending?: boolean;
 };
 export type FinanceEntry = {
   id: string;
@@ -188,6 +218,7 @@ export type FinanceEntry = {
   amount: number;
   date: string;
   saleId?: string | null;
+  pending?: boolean;
 };
 type StoreData = {
   products: Product[];
@@ -298,15 +329,14 @@ function getOperationErrorMessage(error: unknown, operation: string) {
   if (knownMessages.some((known) => message.includes(known)) && operationError?.message) {
     return displayServerMessage(operationError.message);
   }
-  if (
-    message.includes("network") ||
-    message.includes("fetch") ||
-    message.includes("offline") ||
-    message.includes("timeout") ||
-    message.includes("abort") ||
-    message.includes("demorou demais")
-  ) {
-    return `Não foi possível ${operation}: verifique sua conexão com a internet e tente novamente.`;
+  // Ação online-only tentada offline (requireOnline): a mensagem já
+  // é o motivo em português — nunca cair no genérico "tente novamente"
+  // sem dizer por quê (bug relatado em 2026-12-24 no editar produto).
+  if (message.includes("precisa de conexão")) {
+    return displayServerMessage(operationError?.message ?? OFFLINE_ONLINE_ONLY);
+  }
+  if (isNetworkError(error)) {
+    return `Não foi possível ${operation}: sem conexão com a internet. Conecte-se e tente novamente.`;
   }
   if (error instanceof Error && error.message === "Produto da venda não encontrado.") {
     return error.message;
@@ -349,8 +379,18 @@ type AppContextValue = {
   addStore: (name: string, logoUri?: string) => Promise<void>;
   switchStore: (id: string) => Promise<void>;
   addProduct: (p: ProductInput) => Promise<string | undefined>;
-  addSale: (s: Omit<Sale, "id">) => Promise<void>;
-  addEntry: (e: Omit<FinanceEntry, "id" | "date">) => Promise<void>;
+  /** true quando a venda ficou na fila offline (será enviada depois). */
+  addSale: (s: Omit<Sale, "id">) => Promise<boolean>;
+  addEntry: (e: Omit<FinanceEntry, "id" | "date">) => Promise<boolean>;
+  /** Offline (Fase 3b): conexão, fila e sincronização manual. */
+  isOnline: boolean;
+  pendingOperations: OutboxOperation[];
+  pendingCount: number;
+  conflictCount: number;
+  isSyncing: boolean;
+  syncNow: () => Promise<void>;
+  retryOperation: (id: string) => Promise<void>;
+  discardOperation: (id: string) => Promise<void>;
   /** Retorna aviso (ex.: cópia pública não apagada), se houver. */
   deleteProduct: (id: string) => Promise<string | undefined>;
   updateProduct: (id: string, product: ProductInput) => Promise<string | undefined>;
@@ -374,7 +414,11 @@ type AppContextValue = {
   addCustomer: (customer: Omit<Customer, "id">) => Promise<Customer>;
   updateCustomer: (id: string, customer: Omit<Customer, "id">) => Promise<void>;
   deleteCustomer: (id: string) => Promise<void>;
-  registerSalePayment: (saleId: string, amount: number, method: string) => Promise<number>;
+  registerSalePayment: (
+    saleId: string,
+    amount: number,
+    method: string,
+  ) => Promise<SalePaymentResult>;
 };
 const Ctx = createContext<AppContextValue | null>(null);
 const emptyData: StoreData = { products: [], sales: [], entries: [], customers: [] };
@@ -779,7 +823,7 @@ async function saveProductWithWarnings(
   productId: string | null,
   product: ProductInput,
   catalogEnabled: boolean,
-  refresh: (storeId: string) => Promise<void>,
+  refresh: (storeId: string) => Promise<unknown>,
 ): Promise<string | undefined> {
   const { data: savedProductId, error } = await supabase.rpc("save_product", {
     p_store_id: storeId,
@@ -1346,6 +1390,236 @@ function provisionalUser(sessionUser: {
   };
 }
 
+/**
+ * Offline (Fase 3b): aplicação otimista. As pendências da fila são
+ * aplicadas sobre a cópia local (cache ou dados recém-baixados) para a
+ * tela mostrar o resultado na hora: venda com selo Pendente, estoque
+ * baixado, contas a prazo e financeiro somando. Quando o servidor
+ * confirma, a operação sai da fila e o refresh traz a versão oficial.
+ * Conflito continua aplicado até a usuária descartar: a venda
+ * aconteceu, não some sozinha.
+ */
+type OverlayState = {
+  products: Product[];
+  sales: Sale[];
+  entries: FinanceEntry[];
+  customers: Customer[];
+};
+
+function overlayCustomer(state: OverlayState, operation: OutboxOperation) {
+  const customer = operation.payload.customer as Customer;
+  if (!state.customers.some((item) => item.id === customer.id)) {
+    state.customers.push({ ...customer, pending: true });
+  }
+}
+
+function overlaySale(state: OverlayState, operation: OutboxOperation) {
+  const sale = operation.payload.sale as Sale;
+  if (state.sales.some((item) => item.id === sale.id)) return;
+  state.sales.unshift({ ...sale, pending: true });
+  sale.items.forEach((item) => {
+    const product = state.products.find((candidate) => candidate.id === item.productId);
+    if (!product) return;
+    product.stock -= item.quantity;
+    const variant = product.variants.find((candidate) => candidate.id === item.variantId);
+    if (variant) variant.stock -= item.quantity;
+  });
+  if (sale.payment.toLowerCase() !== "fiado") {
+    state.entries.unshift({
+      id: `local:${operation.id}`,
+      type: "income",
+      description: "Venda registrada",
+      amount: sale.total,
+      date: sale.date,
+      saleId: sale.id,
+      pending: true,
+    });
+  }
+}
+
+function overlaySalePayment(state: OverlayState, operation: OutboxOperation) {
+  const payload = operation.payload;
+  const sale = state.sales.find((item) => item.id === payload.saleId);
+  if (!sale || sale.payments.some((payment) => payment.id === operation.id)) return;
+  const amount = Number(payload.amount);
+  sale.amountPaid = Math.round((sale.amountPaid + amount) * 100) / 100;
+  sale.payments.push({
+    id: operation.id,
+    amount,
+    method: String(payload.method),
+    paidAt: String(payload.paidAt),
+    pending: true,
+  });
+  state.entries.unshift({
+    id: `local:${operation.id}`,
+    type: "income",
+    description: "Pagamento a prazo",
+    amount,
+    date: String(payload.paidAt),
+    saleId: sale.id,
+    pending: true,
+  });
+}
+
+function overlayFinanceEntry(state: OverlayState, operation: OutboxOperation) {
+  const entry = operation.payload.entry as FinanceEntry;
+  if (!state.entries.some((item) => item.id === entry.id)) {
+    state.entries.unshift({ ...entry, pending: true });
+  }
+}
+
+const OVERLAY_BY_TYPE: Record<
+  OutboxOperation["type"],
+  (state: OverlayState, operation: OutboxOperation) => void
+> = {
+  customer: overlayCustomer,
+  sale: overlaySale,
+  sale_payment: overlaySalePayment,
+  finance_entry: overlayFinanceEntry,
+};
+
+function applyPendingOverlay(data: StoreData, operations: OutboxOperation[]): StoreData {
+  if (operations.length === 0) return data;
+  const state: OverlayState = {
+    products: data.products.map((product) => ({
+      ...product,
+      variants: product.variants.map((variant) => ({ ...variant })),
+    })),
+    sales: data.sales.map((sale) => ({ ...sale, payments: [...sale.payments] })),
+    entries: [...data.entries],
+    customers: [...data.customers],
+  };
+  [...operations]
+    .sort((a, b) => a.createdAt - b.createdAt)
+    .forEach((operation) => OVERLAY_BY_TYPE[operation.type](state, operation));
+  return state;
+}
+
+/** Overlay em todas as lojas já carregadas (abertura com pendências). */
+function overlayAllStores(
+  current: Record<string, StoreData>,
+  operations: OutboxOperation[],
+): Record<string, StoreData> {
+  const next = { ...current };
+  Object.keys(next).forEach((storeId) => {
+    next[storeId] = applyPendingOverlay(
+      next[storeId],
+      operations.filter((op) => op.storeId === storeId),
+    );
+  });
+  return next;
+}
+
+/** Saldo otimista após pagamento offline, para a mensagem na tela. */
+function optimisticPaymentBalance(
+  data: StoreData | undefined,
+  saleId: string,
+  amount: number,
+): number {
+  const sale = data?.sales.find((item) => item.id === saleId);
+  if (!sale) return 0;
+  return Math.max(Math.round((sale.total - sale.amountPaid - amount) * 100) / 100, 0);
+}
+
+/** Mensagem de ação fora do escopo offline (editar/excluir/foto/etc.). */
+const OFFLINE_ONLINE_ONLY =
+  "Precisa de conexão para isso. Registrar venda, cliente, pagamento a prazo e movimentação funciona sem internet; o restante pede conexão.";
+
+function requireOnline(isOnline: boolean) {
+  if (!isOnline) throw new Error(OFFLINE_ONLINE_ONLY);
+}
+
+/**
+ * Envio de uma operação da fila ao servidor. Toda operação é
+ * idempotente: venda por client_request_id, cliente e movimentação
+ * pela PK gerada no aparelho, pagamento por client_request_id
+ * (migration 0013). Sem a 0013, cai para a assinatura antiga quando
+ * ela existe; o que não tem assinatura antiga vira conflito nomeando
+ * a migration, em vez de tentar para sempre.
+ */
+async function sendCustomerOperation(operation: OutboxOperation): Promise<void> {
+  const customer = operation.payload.customer as Customer;
+  const { error } = await supabase.from("customers").insert({
+    id: customer.id,
+    store_id: operation.storeId,
+    ...customerPayload(customer),
+  });
+  // PK colidindo = reenvio de cliente já criado: sucesso idempotente.
+  if (error && (error as { code?: string }).code !== "23505") throw error;
+}
+
+async function sendSaleOperation(operation: OutboxOperation): Promise<void> {
+  const sale = operation.payload.sale as Sale;
+  const base = {
+    p_store_id: operation.storeId,
+    p_items: saleItemsPayload(sale),
+    p_payment: sale.payment,
+    p_client_request_id: sale.clientRequestId ?? operation.id,
+    p_customer_id: sale.customerId ?? null,
+    p_due_date: sale.dueDate ?? null,
+    p_sale_date: sale.date.slice(0, 10),
+  };
+  let { error } = await supabase.rpc("create_sale_items", {
+    ...base,
+    // Venda já realizada: sincronização não recusa por estoque.
+    p_already_realized: true,
+  });
+  if (error && isMissingOfflineSchema(error)) {
+    // Sem a 0013 não há modo já-realizada: tenta a assinatura
+    // antiga; se o estoque não fechar, vira conflito visível.
+    ({ error } = await supabase.rpc("create_sale_items", base));
+  }
+  if (error) throw error;
+}
+
+async function sendSalePaymentOperation(operation: OutboxOperation): Promise<void> {
+  const payload = operation.payload;
+  const { error } = await supabase.rpc("register_sale_payment", {
+    p_sale_id: payload.saleId,
+    p_amount: payload.amount,
+    p_method: payload.method,
+    p_client_request_id: operation.id,
+    p_paid_date: String(payload.paidAt).slice(0, 10),
+  });
+  if (error && isMissingOfflineSchema(error)) {
+    throw new Error(
+      "Falta aplicar a migration 0013 no Supabase para sincronizar pagamentos registrados offline.",
+    );
+  }
+  if (error) throw error;
+}
+
+async function sendFinanceEntryOperation(operation: OutboxOperation): Promise<void> {
+  const entry = operation.payload.entry as FinanceEntry;
+  const row = {
+    id: entry.id,
+    store_id: operation.storeId,
+    user_id: operation.userId,
+    type: entry.type,
+    description: entry.description,
+    amount: entry.amount,
+    date: entry.date,
+  };
+  let { error } = await supabase
+    .from("finance_entries")
+    .insert({ ...row, client_request_id: operation.id });
+  if (error && isMissingOfflineSchema(error)) {
+    ({ error } = await supabase.from("finance_entries").insert(row));
+  }
+  if (error && (error as { code?: string }).code !== "23505") throw error;
+}
+
+const SEND_BY_TYPE: Record<OutboxOperation["type"], (op: OutboxOperation) => Promise<void>> = {
+  customer: sendCustomerOperation,
+  sale: sendSaleOperation,
+  sale_payment: sendSalePaymentOperation,
+  finance_entry: sendFinanceEntryOperation,
+};
+
+async function sendOutboxOperation(operation: OutboxOperation): Promise<void> {
+  await SEND_BY_TYPE[operation.type](operation);
+}
+
 export function AppProvider({ children }: Readonly<{ children: React.ReactNode }>) {
   const [currentUser, setCurrentUser] = useState<User>();
   const [stores, setStores] = useState<Store[]>([]);
@@ -1362,6 +1636,17 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
   const [isReady, setIsReady] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [processingCount, setProcessingCount] = useState(0);
+  // Offline (Fase 3b): conexão detectada e fila persistente do usuário.
+  const [isOnline, setIsOnline] = useState(true);
+  const isOnlineRef = useRef(true);
+  const [pendingOperations, setPendingOperations] = useState<OutboxOperation[]>([]);
+  const pendingOperationsRef = useRef<OutboxOperation[]>([]);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const syncInFlight = useRef(false);
+  const applyOperationsState = useCallback((operations: OutboxOperation[]) => {
+    pendingOperationsRef.current = operations;
+    setPendingOperations(operations);
+  }, []);
   const [processingMessage, setProcessingMessage] = useState("Processando...");
   const withProcessing = useCallback(async <T,>(message: string, operation: () => Promise<T>) => {
     setProcessingMessage(message);
@@ -1377,61 +1662,104 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
   // Atualizações simultâneas (realtime + voltar ao app + pull-to-refresh)
   // são agrupadas: sem isso, várias recargas seguidas trocam os dados da
   // lista no meio do gesto e a rolagem parece travar/pular.
-  const refreshStoreInFlight = useRef(new Map<string, Promise<void>>());
-  const refreshStoreQueued = useRef(new Set<string>());
+  const refreshStoreInFlight = useRef(new Map<string, Promise<RefreshOutcome>>());
+  const refreshStoreQueued = useRef(new Map<string, RefreshOrigin>());
   const lastStoreRefreshAt = useRef(new Map<string, number>());
   const lastUserRefreshAt = useRef(0);
   const storeDataRef = useRef<Record<string, StoreData>>({});
   useEffect(() => {
     storeDataRef.current = storeData;
   }, [storeData]);
-  const refreshStore = useCallback(async (storeId: string): Promise<void> => {
-    const inFlight = refreshStoreInFlight.current.get(storeId);
-    if (inFlight) {
-      refreshStoreQueued.current.add(storeId);
-      return inFlight;
-    }
-    const run = (async () => {
-      try {
-        // Sem dados em memória (abertura/login/troca de loja), mostra
-        // já a cópia local enquanto a rede responde em segundo plano.
-        if (!storeDataRef.current[storeId]) {
-          const cached = await readStoreCache(storeId);
-          if (cached) {
-            setStoreData((current) =>
-              current[storeId] ? current : { ...current, [storeId]: cached },
-            );
-          }
-        }
-        // Se outra atualização foi pedida durante esta, roda mais uma vez
-        // ao final para não perder a mudança mais recente.
-        do {
-          refreshStoreQueued.current.delete(storeId);
-          const data = await loadStoreData(storeId);
-          setStoreData((current) => ({ ...current, [storeId]: data }));
-          setStoreDataError(undefined);
-          lastStoreRefreshAt.current.set(storeId, Date.now());
-          void writeStoreCache(storeId, data);
-        } while (refreshStoreQueued.current.has(storeId));
-      } catch (error) {
-        // Nunca deixar as telas presas no skeleton: registra o erro e,
-        // se ainda não há dados, libera a tela vazia com opção de tentar
-        // de novo (a Home mostra o aviso).
-        console.error("Falha ao carregar dados da loja", error);
-        setStoreDataError(getOperationErrorMessage(error, "carregar os dados da loja"));
-        setStoreData((current) =>
-          current[storeId] ? current : { ...current, [storeId]: emptyData },
+  const refreshStore = useCallback(
+    async (storeId: string, origin: RefreshOrigin = "explicit"): Promise<RefreshOutcome> => {
+      const inFlight = refreshStoreInFlight.current.get(storeId);
+      if (inFlight) {
+        const queued = refreshStoreQueued.current.get(storeId);
+        refreshStoreQueued.current.set(
+          storeId,
+          queued ? mergeRefreshOrigin(queued, origin) : origin,
         );
-      } finally {
-        refreshStoreInFlight.current.delete(storeId);
-        refreshStoreQueued.current.delete(storeId);
+        return inFlight;
       }
-    })();
-    refreshStoreInFlight.current.set(storeId, run);
-    return run;
-  }, []);
+      const run = (async (): Promise<RefreshOutcome> => {
+        try {
+          // Sem dados em memória (abertura/login/troca de loja), mostra
+          // já a cópia local enquanto a rede responde em segundo plano.
+          // Cache ilegível não pode impedir a carga da rede.
+          if (!storeDataRef.current[storeId]) {
+            const cached = await readStoreCache(storeId).catch(() => undefined);
+            if (cached) {
+              const withPending = applyPendingOverlay(
+                cached,
+                pendingOperationsRef.current.filter((op) => op.storeId === storeId),
+              );
+              setStoreData((current) =>
+                current[storeId] ? current : { ...current, [storeId]: withPending },
+              );
+            }
+          }
+          // Se outra atualização foi pedida durante esta, roda mais uma
+          // vez ao final para não perder a mudança mais recente — mesmo
+          // se esta rodada falhar (um pull-to-refresh que entrou durante
+          // um refresh automático offline merece a própria tentativa).
+          let nextOrigin: RefreshOrigin | undefined = origin;
+          let outcome: RefreshOutcome = { ok: true };
+          while (nextOrigin) {
+            const roundOrigin = nextOrigin;
+            refreshStoreQueued.current.delete(storeId);
+            try {
+              const data = await loadStoreData(storeId);
+              setStoreData((current) => ({
+                ...current,
+                [storeId]: applyPendingOverlay(
+                  data,
+                  pendingOperationsRef.current.filter((op) => op.storeId === storeId),
+                ),
+              }));
+              setStoreDataError(undefined);
+              lastStoreRefreshAt.current.set(storeId, Date.now());
+              void writeStoreCache(storeId, data);
+              outcome = { ok: true };
+            } catch (error) {
+              outcome = { ok: false, error };
+              // Falha de rede em refresh automático (voltar ao app
+              // offline, realtime, pós-sincronização) é engolida em
+              // silêncio: cache continua na tela e a faixa "sem
+              // conexão" já comunica. Nada de cartão de erro nem de
+              // console.error (que vira aviso na tela no Expo Go).
+              // Erro aparece só em ação explícita ou quando não é rede.
+              if (shouldSurfaceRefreshError(roundOrigin, error)) {
+                if (roundOrigin === "background") {
+                  console.error("Falha ao carregar dados da loja", error);
+                }
+                setStoreDataError(getOperationErrorMessage(error, "carregar os dados da loja"));
+              }
+              // Nunca deixar as telas presas no skeleton: se ainda não
+              // há dados, libera a tela vazia (a faixa de conexão e o
+              // pull-to-refresh seguem disponíveis).
+              setStoreData((current) =>
+                current[storeId] ? current : { ...current, [storeId]: emptyData },
+              );
+            }
+            nextOrigin = refreshStoreQueued.current.get(storeId);
+          }
+          return outcome;
+        } finally {
+          refreshStoreInFlight.current.delete(storeId);
+          refreshStoreQueued.current.delete(storeId);
+        }
+      })();
+      refreshStoreInFlight.current.set(storeId, run);
+      return run;
+    },
+    [],
+  );
   const loadAndApplyUser = useCallback(
-    async (userId: string, awaitStoreData = false) => {
+    async (
+      userId: string,
+      awaitStoreData = false,
+      origin: RefreshOrigin = "explicit",
+    ): Promise<RefreshOutcome> => {
       const result = await loadUser(userId);
       setCurrentUser(result.user);
       setStores(result.stores);
@@ -1452,33 +1780,55 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       if (nextStore) {
         // Por padrão os dados da loja carregam em segundo plano (a tela
         // já abriu com usuário provisório/cache); quem precisa esperar
-        // (pull-to-refresh) pede awaitStoreData.
-        if (awaitStoreData) await refreshStore(nextStore);
-        else void refreshStore(nextStore);
+        // (pull-to-refresh) pede awaitStoreData. A origem acompanha:
+        // refresh automático offline falha em silêncio (ver
+        // refreshError.ts), ação explícita mostra o erro.
+        if (awaitStoreData) return refreshStore(nextStore, origin);
+        void refreshStore(nextStore, origin);
       }
+      return { ok: true };
     },
     [refreshStore],
   );
-  const refreshUserInFlight = useRef<Promise<void> | null>(null);
-  const refreshUserQueued = useRef(false);
+  const refreshUserInFlight = useRef<Promise<RefreshOutcome> | null>(null);
+  const refreshUserQueued = useRef<{
+    awaitStoreData: boolean;
+    origin: RefreshOrigin;
+  } | null>(null);
   const refreshUser = useCallback(
-    async (userId: string, awaitStoreData = false): Promise<void> => {
+    async (
+      userId: string,
+      awaitStoreData = false,
+      origin: RefreshOrigin = "explicit",
+    ): Promise<RefreshOutcome> => {
       if (refreshUserInFlight.current) {
         // Pedido durante um refresh em andamento (ex.: cadastro acabou
         // de criar a loja): roda mais uma vez ao final para não ficar
-        // com o resultado anterior à mudança.
-        refreshUserQueued.current = true;
+        // com o resultado anterior à mudança. Se o pedido novo é
+        // explícito, a rodada seguinte herda essa origem.
+        const queued = refreshUserQueued.current;
+        refreshUserQueued.current = {
+          awaitStoreData: (queued?.awaitStoreData ?? false) || awaitStoreData,
+          origin: queued ? mergeRefreshOrigin(queued.origin, origin) : origin,
+        };
         return refreshUserInFlight.current;
       }
-      const run = (async () => {
+      const run = (async (): Promise<RefreshOutcome> => {
         try {
-          do {
-            refreshUserQueued.current = false;
-            await loadAndApplyUser(userId, awaitStoreData);
-          } while (refreshUserQueued.current);
+          let next: { awaitStoreData: boolean; origin: RefreshOrigin } | null = {
+            awaitStoreData,
+            origin,
+          };
+          let outcome: RefreshOutcome = { ok: true };
+          while (next) {
+            refreshUserQueued.current = null;
+            outcome = await loadAndApplyUser(userId, next.awaitStoreData, next.origin);
+            next = refreshUserQueued.current;
+          }
+          return outcome;
         } finally {
           refreshUserInFlight.current = null;
-          refreshUserQueued.current = false;
+          refreshUserQueued.current = null;
         }
       })();
       refreshUserInFlight.current = run;
@@ -1486,10 +1836,18 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
     },
     [loadAndApplyUser],
   );
-  /** Refresh em segundo plano: falha vira aviso, nunca trava a tela. */
+  /**
+   * Refresh automático (abertura, login, voltar ao app, realtime):
+   * falha de rede/offline é engolida em silêncio — dados em cache
+   * continuam na tela e a faixa "sem conexão" já comunica. Sem
+   * toast, sem cartão de erro e sem console.error (que aparece na
+   * tela no Expo Go, como no bug de desbloquear o aparelho offline).
+   * Erro que não é de rede continua visível.
+   */
   const refreshUserInBackground = useCallback(
     (userId: string) => {
-      void refreshUser(userId).catch((error) => {
+      void refreshUser(userId, false, "background").catch((error) => {
+        if (!shouldSurfaceRefreshError("background", error)) return;
         console.error("Falha ao atualizar usuário em segundo plano", error);
         setStoreDataError(getOperationErrorMessage(error, "carregar os dados da loja"));
       });
@@ -1519,19 +1877,164 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
   const currentUserId = currentUser?.id;
   const refreshCurrentStore = useCallback(async () => {
     if (!activeStoreId && !currentUserId) return;
+    // Offline conhecido: atualizar é impossível e o gesto/botão já
+    // estão desligados na tela; se algo ainda chamar, sai em
+    // silêncio em vez de estourar "falha ao carregar dados da loja"
+    // sobre os dados em cache (2026-12-24).
+    if (!isOnlineRef.current) return;
     setIsRefreshing(true);
     try {
+      // Ação explícita (pull-to-refresh / "Tentar novamente"): a
+      // falha aparece para quem pediu, inclusive a de rede que o
+      // refresh automático engoliria em silêncio.
+      let outcome: RefreshOutcome = { ok: true };
       if (currentUserId) {
-        await refreshUser(currentUserId, true);
+        outcome = await refreshUser(currentUserId, true, "explicit");
       } else if (activeStoreId) {
-        await refreshStore(activeStoreId);
+        outcome = await refreshStore(activeStoreId, "explicit");
       }
+      if (!outcome.ok) throw outcome.error;
     } catch (error) {
       throw new Error(getOperationErrorMessage(error, "atualizar os dados"));
     } finally {
       setIsRefreshing(false);
     }
   }, [activeStoreId, currentUserId, refreshStore, refreshUser]);
+
+  /**
+   * Motor de sincronização: envia a fila em ordem, uma operação por
+   * vez, respeitando dependência e backoff. Rede fora = volta para
+   * pendente e para; validação do servidor = conflito visível em
+   * português, sem retry automático e sem descartar nada.
+   */
+  const syncOutbox = useCallback(async (): Promise<void> => {
+    if (syncInFlight.current || !isOnlineRef.current) return;
+    syncInFlight.current = true;
+    setIsSyncing(true);
+    const affectedStores = new Set<string>();
+    try {
+      for (;;) {
+        const operation = nextSendableOperation(pendingOperationsRef.current, Date.now());
+        if (!operation) break;
+        const syncing = pendingOperationsRef.current.map((item) =>
+          item.id === operation.id ? { ...item, status: "syncing" as const } : item,
+        );
+        applyOperationsState(syncing);
+        await updateOutboxOperation(operation.id, { status: "syncing" }).catch(() => undefined);
+        try {
+          await sendOutboxOperation(operation);
+        } catch (error) {
+          if (isNetworkError(error)) {
+            const attempts = operation.attempts + 1;
+            const nextRetryAt = Date.now() + backoffDelayMs(attempts);
+            applyOperationsState(
+              pendingOperationsRef.current.map((item) =>
+                item.id === operation.id
+                  ? { ...item, status: "pending" as const, attempts, nextRetryAt }
+                  : item,
+              ),
+            );
+            await updateOutboxOperation(operation.id, {
+              status: "pending",
+              attempts,
+              nextRetryAt,
+            }).catch(() => undefined);
+            break;
+          }
+          const message =
+            error instanceof Error && error.message.includes("migration 0013")
+              ? error.message
+              : getOperationErrorMessage(error, "sincronizar o registro pendente");
+          applyOperationsState(
+            pendingOperationsRef.current.map((item) =>
+              item.id === operation.id
+                ? { ...item, status: "conflict" as const, lastError: message }
+                : item,
+            ),
+          );
+          await updateOutboxOperation(operation.id, {
+            status: "conflict",
+            lastError: message,
+          }).catch(() => undefined);
+          continue;
+        }
+        affectedStores.add(operation.storeId);
+        applyOperationsState(
+          pendingOperationsRef.current.filter((item) => item.id !== operation.id),
+        );
+        await deleteOutboxOperation(operation.id).catch(() => undefined);
+      }
+    } finally {
+      syncInFlight.current = false;
+      setIsSyncing(false);
+      // Versão oficial do servidor substitui a otimista nas lojas
+      // que sincronizaram algo nesta rodada.
+      affectedStores.forEach((storeId) => void refreshStore(storeId, "background"));
+    }
+  }, [applyOperationsState, refreshStore]);
+
+  /** Enfileira uma mutação offline e aplica o resultado na hora. */
+  const enqueueOperation = useCallback(
+    async (operation: OutboxOperation): Promise<void> => {
+      await insertOutboxOperation(operation);
+      const operations = [...pendingOperationsRef.current, operation];
+      applyOperationsState(operations);
+      setStoreData((current) => {
+        const data = current[operation.storeId];
+        if (!data) return current;
+        return {
+          ...current,
+          [operation.storeId]: applyPendingOverlay(
+            data,
+            operations.filter((op) => op.storeId === operation.storeId),
+          ),
+        };
+      });
+    },
+    [applyOperationsState],
+  );
+
+  // Fila do usuário logado: carrega ao entrar e sincroniza quando dá.
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    let mounted = true;
+    void loadOutboxOperations(currentUser.id)
+      .then((operations) => {
+        if (!mounted) return;
+        applyOperationsState(operations);
+        // Pendência de abertura anterior volta a aparecer nas telas.
+        setStoreData((current) => overlayAllStores(current, operations));
+        void syncOutbox();
+      })
+      .catch((error) => console.error("Falha ao carregar fila offline", error));
+    return () => {
+      mounted = false;
+    };
+  }, [currentUser?.id, applyOperationsState, syncOutbox]);
+
+  // Conexão: indicador na UI e gatilho de sincronização na reconexão.
+  useEffect(() => {
+    const unsubscribe = NetInfo.addEventListener((state) => {
+      const online = state.isConnected === true && state.isInternetReachable !== false;
+      isOnlineRef.current = online;
+      setIsOnline(online);
+      if (online) void syncOutbox();
+    });
+    return unsubscribe;
+  }, [syncOutbox]);
+
+  // Backoff vencendo com o app aberto também tenta de novo.
+  useEffect(() => {
+    const nextRetry = pendingOperations
+      .filter((operation) => operation.status === "pending" && operation.nextRetryAt > Date.now())
+      .sort((a, b) => a.nextRetryAt - b.nextRetryAt)[0];
+    if (!nextRetry) return;
+    const timer = setTimeout(
+      () => void syncOutbox(),
+      Math.max(nextRetry.nextRetryAt - Date.now(), 0) + 250,
+    );
+    return () => clearTimeout(timer);
+  }, [pendingOperations, syncOutbox]);
 
   /** Aplica sessão/lojas/dados do cache local (abertura instantânea). */
   const applyCachedSession = useCallback((cached: { session: SessionCache; data?: StoreData }) => {
@@ -1572,7 +2075,11 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
           return;
         }
       } catch (error) {
-        console.error("Falha ao inicializar o Supabase", error);
+        // Abertura automática offline não mostra erro: a faixa "sem
+        // conexão" comunica e o cache/sessão local seguem valendo.
+        if (shouldSurfaceRefreshError("background", error)) {
+          console.error("Falha ao inicializar o Supabase", error);
+        }
       }
       if (mounted) setIsReady(true);
     };
@@ -1580,6 +2087,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
     const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
       if (!mounted) return;
       if (event === "SIGNED_OUT" || !session) {
+        applyOperationsState([]);
         setCurrentUser(undefined);
         setStores([]);
         setStoreData({});
@@ -1601,7 +2109,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       mounted = false;
       listener.subscription.unsubscribe();
     };
-  }, [refreshUserInBackground, applyCachedSession]);
+  }, [refreshUserInBackground, applyCachedSession, applyOperationsState]);
 
   useEffect(() => {
     if (!currentUser?.id) return;
@@ -1632,11 +2140,11 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         channel.on(
           "postgres_changes",
           { event: "*", schema: "public", table, filter: `store_id=eq.${storeId}` },
-          () => scheduleRefresh(`store:${storeId}`, () => void refreshStore(storeId)),
+          () => scheduleRefresh(`store:${storeId}`, () => void refreshStore(storeId, "background")),
         );
       });
       channel.on("postgres_changes", { event: "*", schema: "public", table: "sale_items" }, () =>
-        scheduleRefresh(`store:${storeId}`, () => void refreshStore(storeId)),
+        scheduleRefresh(`store:${storeId}`, () => void refreshStore(storeId, "background")),
       );
     }
     channel.subscribe();
@@ -1775,12 +2283,22 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         }),
       logout: () =>
         withProcessing("Saindo da conta...", async () => {
+          // Logout com pendências destruiria venda não enviada ao
+          // apagar o cache: bloqueia e oferece sincronizar antes
+          // (faixa de pendências no topo / Conta).
+          const pending = pendingOperationsRef.current.length;
+          if (pending > 0) {
+            throw new Error(
+              `Você tem ${pending} ${pending === 1 ? "registro pendente" : "registros pendentes"} de sincronização. Conecte-se e sincronize antes de sair, para não perder nada.`,
+            );
+          }
           const { error } = await supabase.auth.signOut();
           if (error) throw error;
           await clearLocalCaches();
         }),
       addStore: (name, logoUri) =>
         withProcessing("Cadastrando loja...", async () => {
+          requireOnline(isOnlineRef.current);
           if (!currentUser || !name.trim()) return;
           const { data: storeId, error } = await supabase.rpc("create_store", {
             p_name: name.trim(),
@@ -1802,6 +2320,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       },
       addProduct: (product) =>
         withProcessing("Salvando produto...", async () => {
+          requireOnline(isOnlineRef.current);
           if (!activeStoreId) return undefined;
           const catalogEnabled =
             stores.find((store) => store.id === activeStoreId)?.catalogEnabled === true;
@@ -1815,6 +2334,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         }),
       deleteProduct: (productId) =>
         withProcessing("Excluindo produto...", async () => {
+          requireOnline(isOnlineRef.current);
           const { data: photoRows } = await supabase
             .from("product_photos")
             .select("storage_path")
@@ -1852,6 +2372,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         }),
       updateProduct: (productId, product) =>
         withProcessing("Atualizando produto...", async () => {
+          requireOnline(isOnlineRef.current);
           if (!activeStoreId) return undefined;
           const catalogEnabled =
             stores.find((store) => store.id === activeStoreId)?.catalogEnabled === true;
@@ -1865,6 +2386,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         }),
       updateStoreName: (storeId, name) =>
         withProcessing("Atualizando loja...", async () => {
+          requireOnline(isOnlineRef.current);
           const { error } = await supabase
             .from("stores")
             .update({ name: name.trim() })
@@ -1874,6 +2396,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         }),
       updateStoreLogo: (storeId, logoUri) =>
         withProcessing("Enviando logo...", async () => {
+          requireOnline(isOnlineRef.current);
           if (!currentUser) return undefined;
           const { data: existingStore, error: existingStoreError } = await supabase
             .from("stores")
@@ -1903,6 +2426,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         }),
       updateCatalogSettings: (storeId, settings) =>
         withProcessing("Salvando catálogo...", async () => {
+          requireOnline(isOnlineRef.current);
           const { slug, phoneDigits } = validateCatalogSettings(settings);
           const { data, error } = await supabase
             .from("stores")
@@ -1941,6 +2465,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         }),
       updateEntry: (entryId, entry) =>
         withProcessing("Atualizando movimentação...", async () => {
+          requireOnline(isOnlineRef.current);
           const { data, error } = await supabase
             .from("finance_entries")
             .update({ description: entry.description.trim(), amount: entry.amount })
@@ -1957,6 +2482,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         }),
       deleteEntry: (entryId) =>
         withProcessing("Excluindo movimentação...", async () => {
+          requireOnline(isOnlineRef.current);
           const { data, error } = await supabase
             .from("finance_entries")
             .delete()
@@ -1973,22 +2499,67 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         }),
       addSale: (sale) =>
         withProcessing("Salvando venda...", async () => {
-          if (!activeStoreId || !currentUser) return;
-          const { error } = await supabase.rpc("create_sale_items", {
+          if (!activeStoreId || !currentUser) return false;
+          const clientRequestId = sale.clientRequestId ?? createRequestId();
+          const localSale: Sale = {
+            ...sale,
+            id: `local:${clientRequestId}`,
+            clientRequestId,
+            pending: true,
+          };
+          const operation: OutboxOperation = {
+            id: clientRequestId,
+            storeId: activeStoreId,
+            userId: currentUser.id,
+            type: "sale",
+            payload: { sale: localSale },
+            dependsOn:
+              pendingOperationsRef.current.find(
+                (op) =>
+                  op.type === "customer" &&
+                  (op.payload.customer as Customer).id === sale.customerId,
+              )?.id ?? null,
+            status: "pending",
+            attempts: 0,
+            nextRetryAt: 0,
+            createdAt: Date.now(),
+          };
+          if (!isOnlineRef.current) {
+            await enqueueOperation(operation);
+            return true;
+          }
+          const base = {
             p_store_id: activeStoreId,
             p_items: saleItemsPayload(sale),
             p_payment: sale.payment,
-            p_client_request_id: sale.clientRequestId ?? createRequestId(),
+            p_client_request_id: clientRequestId,
             p_customer_id: sale.customerId ?? null,
             p_due_date: sale.dueDate ?? null,
-            // Data da venda (yyyy-MM-dd); migration 0010.
             p_sale_date: sale.date,
-          });
-          if (error) throw error;
+          };
+          try {
+            let { error } = await supabase.rpc("create_sale_items", {
+              ...base,
+              p_already_realized: false,
+            });
+            if (error && isMissingOfflineSchema(error)) {
+              ({ error } = await supabase.rpc("create_sale_items", base));
+            }
+            if (error) throw error;
+          } catch (error) {
+            // Caiu a rede no meio: a venda entra na fila em vez de se
+            // perder; a idempotência evita duplicar se o servidor
+            // tiver gravado antes do timeout.
+            if (!isNetworkError(error)) throw error;
+            await enqueueOperation(operation);
+            return true;
+          }
           await refreshStore(activeStoreId);
+          return false;
         }),
       updateSale: (saleId, sale) =>
         withProcessing("Atualizando venda...", async () => {
+          requireOnline(isOnlineRef.current);
           if (!activeStoreId) return;
           const { error } = await supabase.rpc("update_sale_items", {
             p_sale_id: saleId,
@@ -2003,6 +2574,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         }),
       deleteSale: (saleId) =>
         withProcessing("Excluindo venda...", async () => {
+          requireOnline(isOnlineRef.current);
           if (!activeStoreId) return;
           const { error } = await supabase.rpc("delete_sale", { p_sale_id: saleId });
           if (error) throw error;
@@ -2010,18 +2582,43 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         }),
       addCustomer: (customer) =>
         withProcessing("Salvando cliente...", async () => {
-          if (!activeStoreId) throw new Error("Nenhuma loja ativa.");
-          const { data, error } = await supabase
-            .from("customers")
-            .insert({ store_id: activeStoreId, ...customerPayload(customer) })
-            .select("id, name, phone, notes")
-            .single();
-          if (error) throw error;
-          await refreshStore(activeStoreId);
-          return data as Customer;
+          if (!activeStoreId || !currentUser) throw new Error("Nenhuma loja ativa.");
+          // ID gerado no aparelho vira a PK: reenvio offline colide e
+          // é tratado como já criado, sem trocar ID depois.
+          const created: Customer = { id: createRequestId(), ...customerPayload(customer) };
+          const operation: OutboxOperation = {
+            id: created.id,
+            storeId: activeStoreId,
+            userId: currentUser.id,
+            type: "customer",
+            payload: { customer: created },
+            status: "pending",
+            attempts: 0,
+            nextRetryAt: 0,
+            createdAt: Date.now(),
+          };
+          if (!isOnlineRef.current) {
+            await enqueueOperation(operation);
+            return { ...created, pending: true };
+          }
+          try {
+            const { data, error } = await supabase
+              .from("customers")
+              .insert({ id: created.id, store_id: activeStoreId, ...customerPayload(customer) })
+              .select("id, name, phone, notes")
+              .single();
+            if (error) throw error;
+            await refreshStore(activeStoreId);
+            return data as Customer;
+          } catch (error) {
+            if (!isNetworkError(error)) throw error;
+            await enqueueOperation(operation);
+            return { ...created, pending: true };
+          }
         }),
       updateCustomer: (customerId, customer) =>
         withProcessing("Atualizando cliente...", async () => {
+          requireOnline(isOnlineRef.current);
           const { data, error } = await supabase
             .from("customers")
             .update(customerPayload(customer))
@@ -2034,6 +2631,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         }),
       deleteCustomer: (customerId) =>
         withProcessing("Excluindo cliente...", async () => {
+          requireOnline(isOnlineRef.current);
           const { data, error } = await supabase
             .from("customers")
             .delete()
@@ -2046,28 +2644,147 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
         }),
       registerSalePayment: (saleId, amount, method) =>
         withProcessing("Registrando pagamento...", async () => {
-          const { data, error } = await supabase.rpc("register_sale_payment", {
-            p_sale_id: saleId,
-            p_amount: amount,
-            p_method: method,
-          });
-          if (error) throw error;
-          if (activeStoreId) await refreshStore(activeStoreId);
-          return Number(data ?? 0);
+          if (!activeStoreId || !currentUser) return { remaining: 0, pending: false };
+          if (saleId.startsWith("local:")) {
+            throw new Error(
+              "Esta venda ainda está pendente de sincronização. Assim que ela enviar, você registra o pagamento.",
+            );
+          }
+          const operation: OutboxOperation = {
+            id: createRequestId(),
+            storeId: activeStoreId,
+            userId: currentUser.id,
+            type: "sale_payment",
+            payload: { saleId, amount, method, paidAt: new Date().toISOString() },
+            status: "pending",
+            attempts: 0,
+            nextRetryAt: 0,
+            createdAt: Date.now(),
+          };
+          const optimisticBalance = () =>
+            optimisticPaymentBalance(storeDataRef.current[activeStoreId], saleId, amount);
+          if (!isOnlineRef.current) {
+            await enqueueOperation(operation);
+            return { remaining: optimisticBalance(), pending: true };
+          }
+          try {
+            let { data, error } = await supabase.rpc("register_sale_payment", {
+              p_sale_id: saleId,
+              p_amount: amount,
+              p_method: method,
+              p_client_request_id: operation.id,
+              p_paid_date: new Date().toISOString().slice(0, 10),
+            });
+            if (error && isMissingOfflineSchema(error)) {
+              ({ data, error } = await supabase.rpc("register_sale_payment", {
+                p_sale_id: saleId,
+                p_amount: amount,
+                p_method: method,
+              }));
+            }
+            if (error) throw error;
+            await refreshStore(activeStoreId);
+            return { remaining: Number(data ?? 0), pending: false };
+          } catch (error) {
+            if (!isNetworkError(error)) throw error;
+            await enqueueOperation(operation);
+            return { remaining: optimisticBalance(), pending: true };
+          }
         }),
       addEntry: (entry) =>
         withProcessing("Salvando movimentação...", async () => {
-          if (!activeStoreId || !currentUser) return;
-          const { error } = await supabase.from("finance_entries").insert({
-            store_id: activeStoreId,
-            user_id: currentUser.id,
+          if (!activeStoreId || !currentUser) return false;
+          const created: FinanceEntry = {
+            id: createRequestId(),
             type: entry.type,
             description: entry.description.trim(),
             amount: entry.amount,
-          });
-          if (error) throw error;
+            date: new Date().toISOString(),
+            saleId: null,
+            pending: true,
+          };
+          const operation: OutboxOperation = {
+            id: created.id,
+            storeId: activeStoreId,
+            userId: currentUser.id,
+            type: "finance_entry",
+            payload: { entry: created },
+            status: "pending",
+            attempts: 0,
+            nextRetryAt: 0,
+            createdAt: Date.now(),
+          };
+          if (!isOnlineRef.current) {
+            await enqueueOperation(operation);
+            return true;
+          }
+          try {
+            await sendOutboxOperation(operation);
+          } catch (error) {
+            if (!isNetworkError(error)) throw error;
+            await enqueueOperation(operation);
+            return true;
+          }
           await refreshStore(activeStoreId);
+          return false;
         }),
+      isOnline,
+      pendingOperations,
+      pendingCount: pendingOperations.length,
+      conflictCount: countConflicts(pendingOperations),
+      isSyncing,
+      syncNow: async () => {
+        // Tentativa manual ignora o backoff.
+        const reset = pendingOperationsRef.current.map((operation) =>
+          operation.status === "pending" ? { ...operation, nextRetryAt: 0 } : operation,
+        );
+        applyOperationsState(reset);
+        await Promise.all(
+          reset
+            .filter((operation) => operation.status === "pending")
+            .map((operation) =>
+              updateOutboxOperation(operation.id, { nextRetryAt: 0 }).catch(() => undefined),
+            ),
+        );
+        await syncOutbox();
+      },
+      retryOperation: async (id) => {
+        const reset = pendingOperationsRef.current.map((operation) =>
+          operation.id === id
+            ? {
+                ...operation,
+                status: "pending" as const,
+                attempts: 0,
+                nextRetryAt: 0,
+                lastError: null,
+              }
+            : operation,
+        );
+        applyOperationsState(reset);
+        await updateOutboxOperation(id, {
+          status: "pending",
+          attempts: 0,
+          nextRetryAt: 0,
+          lastError: null,
+        }).catch(() => undefined);
+        await syncOutbox();
+      },
+      discardOperation: async (id) => {
+        const operation = pendingOperationsRef.current.find((item) => item.id === id);
+        // Descartar um cliente também descarta a venda que depende
+        // dele: sem cliente ela nunca sincroniza.
+        const dependents = pendingOperationsRef.current.filter((item) => item.dependsOn === id);
+        const removedIds = new Set([id, ...dependents.map((item) => item.id)]);
+        applyOperationsState(
+          pendingOperationsRef.current.filter((item) => !removedIds.has(item.id)),
+        );
+        await Promise.all(
+          [...removedIds].map((removedId) =>
+            deleteOutboxOperation(removedId).catch(() => undefined),
+          ),
+        );
+        if (operation) await refreshStore(operation.storeId);
+      },
     }),
     [
       isReady,
@@ -2088,6 +2805,12 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
       refreshUserInBackground,
       applyCachedSession,
       withProcessing,
+      isOnline,
+      pendingOperations,
+      isSyncing,
+      syncOutbox,
+      enqueueOperation,
+      applyOperationsState,
     ],
   );
   return (

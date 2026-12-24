@@ -138,9 +138,14 @@ export function BottomActionBar({ children }: Readonly<{ children: React.ReactNo
 
 /** Pull-to-refresh padrão das listas, com erro em português. */
 export function useListRefreshControl(errorMessage: string) {
-  const { isDark, isRefreshing, refreshCurrentStore } = useApp();
+  const { isDark, isOnline, isRefreshing, refreshCurrentStore } = useApp();
   const colors = getThemeColors(isDark);
   const refresh = async () => {
+    // Offline o gesto nem dispara (enabled=false abaixo): puxar para
+    // atualizar sem conexão só estourava "falha ao carregar dados da
+    // loja" — a faixa global já diz que está sem conexão e os dados
+    // em cache continuam na tela (2026-12-24).
+    if (!isOnline) return;
     try {
       await refreshCurrentStore();
     } catch (error) {
@@ -149,7 +154,8 @@ export function useListRefreshControl(errorMessage: string) {
   };
   return (
     <RefreshControl
-      refreshing={isRefreshing}
+      enabled={isOnline}
+      refreshing={isOnline && isRefreshing}
       onRefresh={refresh}
       tintColor={colors.primaryText}
       colors={[colors.primary]}

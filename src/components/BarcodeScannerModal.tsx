@@ -4,7 +4,8 @@ import { CameraView, useCameraPermissions, type BarcodeType } from "expo-camera"
 import { Flashlight, FlashlightOff, X } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { ActionButtonPair, Button } from "./Button";
+import { ActionButtonPair, Button, offlineReason } from "./Button";
+import { useApp } from "../store/AppStore";
 import { ToastViewport } from "./Toast";
 import { normalizeBarcode } from "../lib/barcode";
 import { bottomInsetPadding, dismissKeyboard } from "../lib/keyboard";
@@ -69,6 +70,8 @@ function UnknownCodeSheet(
   }>,
 ) {
   const colors = getThemeColors(props.isDark);
+  const { isOnline } = useApp();
+  const offline = isOnline === false;
   const insets = useSafeAreaInsets();
   return (
     <View
@@ -94,6 +97,9 @@ function UnknownCodeSheet(
           label: "Cadastrar",
           accessibilityLabel: "Cadastrar produto com este código",
           onPress: () => props.onRegister?.(),
+          // Produto novo é online-only; continuar lendo funciona offline.
+          disabled: offline,
+          disabledReason: offlineReason(offline),
         }}
         secondary={{
           label: "Continuar lendo",

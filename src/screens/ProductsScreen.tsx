@@ -11,6 +11,7 @@ import {
   EmptyState,
   Field,
   ListCountLabel,
+  offlineReason,
   Screen,
   SearchField,
   Title,
@@ -188,8 +189,15 @@ function barcodeFormError(params: {
   return null;
 }
 
+function stockAlertLabel(isNegative: boolean, isOut: boolean): string {
+  if (isNegative) return "Estoque negativo — confira";
+  return isOut ? "Esgotado" : "Estoque baixo";
+}
+
 export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavigation }>) {
-  const { products, addProduct, updateProduct, deleteProduct, isDark, isStoreDataReady } = useApp();
+  const { products, addProduct, updateProduct, deleteProduct, isDark, isStoreDataReady, isOnline } =
+    useApp();
+  const offline = isOnline === false;
   const colors = getThemeColors(isDark);
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string>();
@@ -492,10 +500,11 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
   };
 
   const renderProduct = (product: Product) => {
+    const isNegative = product.stock < 0;
     const isOut = product.stock === 0;
-    const isLow = !isOut && product.stock <= product.lowStockAt;
+    const isLow = !isNegative && !isOut && product.stock <= product.lowStockAt;
     let stockColor: string = colors.success;
-    if (isOut) stockColor = colors.danger;
+    if (isNegative || isOut) stockColor = colors.danger;
     else if (isLow) stockColor = colors.warning;
     const details = [product.category, product.color].filter(Boolean).join(" · ");
     const variantSummary = product.variants
@@ -534,14 +543,14 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
               <Text className="text-lg font-bold" style={{ color: stockColor }}>
                 {product.stock} un.
               </Text>
-              {(isOut || isLow) && (
+              {(isNegative || isOut || isLow) && (
                 <View className="mt-1 flex-row items-center gap-1">
                   <TriangleAlert color={isOut ? colors.danger : colors.warning} size={16} />
                   <Text
                     className="text-sm font-semibold"
                     style={{ color: isOut ? colors.danger : colors.warning }}
                   >
-                    {isOut ? "Esgotado" : "Estoque baixo"}
+                    {stockAlertLabel(isNegative, isOut)}
                   </Text>
                 </View>
               )}
@@ -753,6 +762,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
             <ProductPhotosField
               photos={photoDrafts}
               isDark={isDark}
+              disabled={offline}
               onAddFromGallery={() => void handleGallery()}
               onAddFromCamera={() => void handleCamera()}
               onRemove={handleRemovePhoto}
@@ -836,11 +846,24 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
       <BottomActionBar>
         {open ? (
           <ActionButtonPair
-            primary={{ ...saveLabels(editingId), onPress: save }}
+            primary={{
+              ...saveLabels(editingId),
+              onPress: save,
+              // Produto (novo ou edição, com foto) é online-only:
+              // salvar desabilitado com motivo, sem preencher tudo
+              // para só falhar no fim.
+              disabled: offline,
+              disabledReason: offlineReason(offline),
+            }}
             secondary={{ label: "Cancelar", onPress: reset }}
           />
         ) : (
-          <Button label="Novo produto" onPress={startNew} />
+          <Button
+            label="Novo produto"
+            onPress={startNew}
+            disabled={offline}
+            disabledReason={offlineReason(offline)}
+          />
         )}
       </BottomActionBar>
 

@@ -12,7 +12,7 @@ import {
 import { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
 
 import { RootTabParamList } from "../../App";
-import { Button, Card, Screen, money } from "../components/UI";
+import { Button, Card, Screen, money, offlineReason } from "../components/UI";
 import { HomeSkeleton } from "../components/ScreenSkeletons";
 
 import { useApp } from "../store/AppStore";
@@ -30,6 +30,7 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
     isDark,
     isStoreDataReady,
     storeDataError,
+    isOnline,
     refreshCurrentStore,
   } = useApp();
   const colors = getThemeColors(isDark);
@@ -123,7 +124,15 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
           <Text className="mb-4 text-base leading-6" style={{ color: colors.muted }}>
             {storeDataError}
           </Text>
-          <Button label="Tentar novamente" onPress={() => void refreshCurrentStore()} />
+          {/* Ação explícita: se falhar de novo, o próprio cartão
+              atualiza o motivo — sem toast duplicado nem rejeição
+              não tratada aparecendo na tela. */}
+          <Button
+            label="Tentar novamente"
+            disabled={!isOnline}
+            disabledReason={offlineReason(!isOnline)}
+            onPress={() => void refreshCurrentStore().catch(() => undefined)}
+          />
         </Card>
       ) : null}
       <View>

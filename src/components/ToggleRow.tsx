@@ -14,12 +14,14 @@ export function ToggleRow({
   value,
   onValueChange,
   accessibilityLabel,
+  disabled = false,
 }: Readonly<{
   label: string;
   detail?: string;
   value: boolean;
   onValueChange: (value: boolean) => void;
   accessibilityLabel?: string;
+  disabled?: boolean;
 }>) {
   const { isDark } = useApp();
   const colors = getThemeColors(isDark);
@@ -37,7 +39,8 @@ export function ToggleRow({
       </View>
       <Switch
         accessibilityLabel={accessibilityLabel ?? label}
-        accessibilityState={{ checked: value }}
+        accessibilityState={{ checked: value, disabled }}
+        disabled={disabled}
         value={value}
         onValueChange={onValueChange}
         trackColor={{ false: colors.inputBorder, true: colors.primary }}

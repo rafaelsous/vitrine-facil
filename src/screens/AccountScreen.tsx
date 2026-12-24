@@ -21,6 +21,8 @@ import {
   CollapsibleSection,
   EmptyState,
   Field,
+  offlineReason,
+  OfflineHint,
   Screen,
   Title,
   useCloseOnBlur,
@@ -139,10 +141,12 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
     switchStore,
     logout,
     isDark,
+    isOnline,
     themePreference,
     setThemePreference,
   } = useApp();
   const colors = getThemeColors(isDark);
+  const offline = isOnline === false;
   const [scrollToTopSignal, setScrollToTopSignal] = useState(0);
   const [open, setOpen] = useState(false);
   const [storeName, setStoreName] = useState("");
@@ -342,23 +346,31 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
             onChange={setLogoUri}
             compact={Boolean(editingStoreId)}
             optional
+            disabled={offline}
           />
           <ActionButtonPair
             primary={{
               label: editingStoreId ? "Salvar edição" : "Salvar",
               accessibilityLabel: editingStoreId ? "Salvar edição" : "Salvar loja",
               onPress: saveStore,
+              disabled: offline,
+              disabledReason: offlineReason(offline),
             }}
             secondary={{ label: "Cancelar", onPress: resetForm }}
           />
         </Card>
       )}
+      {offline ? (
+        <OfflineHint text="Precisa de conexão para cadastrar ou editar loja e sair da conta" />
+      ) : null}
       {stores.length === 0 ? (
         <EmptyState
           title="Nenhuma loja vinculada"
           message="Cadastre uma loja para começar a controlar produtos, vendas e financeiro."
           actionLabel="Cadastrar loja"
           onAction={startNewStore}
+          actionDisabled={offline}
+          actionDisabledReason={offlineReason(offline)}
         />
       ) : (
         stores.map((store) => {
@@ -405,6 +417,8 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
                   label="Editar loja"
                   accessibilityLabel={`Editar loja ${store.name}`}
                   onPress={() => startEditingStore(store.id)}
+                  disabled={offline}
+                  disabledReason={offlineReason(offline)}
                 />
               </View>
             </Card>
@@ -412,7 +426,13 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
         })
       )}
       {!open && stores.length > 0 && (
-        <Button label="+ Cadastrar outra loja" onPress={startNewStore} secondary />
+        <Button
+          label="+ Cadastrar outra loja"
+          onPress={startNewStore}
+          secondary
+          disabled={offline}
+          disabledReason={offlineReason(offline)}
+        />
       )}
 
       {currentStore ? (
@@ -458,7 +478,13 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
       ) : null}
 
       <View className="mb-2 mt-8">
-        <Button label="Sair deste usuário" onPress={confirmLogout} destructive />
+        <Button
+          label="Sair deste usuário"
+          onPress={confirmLogout}
+          destructive
+          disabled={offline}
+          disabledReason={offlineReason(offline)}
+        />
       </View>
     </Screen>
   );

@@ -21,6 +21,8 @@ import { ToastViewport } from "./src/components/Toast";
 import { AppProvider, useApp } from "./src/store/AppStore";
 import { getThemeColors } from "./src/theme";
 import { bottomInsetPadding } from "./src/lib/keyboard";
+import { isSyncStatusBarVisible, SyncStatusBar } from "./src/components/SyncStatus";
+import { TopSafeAreaConsumedProvider } from "./src/components/Screen";
 
 export type RootTabParamList = {
   Início: undefined;
@@ -160,7 +162,7 @@ export default function App() {
 }
 
 function AppContent() {
-  const { isReady, isAuthenticated, isDark } = useApp();
+  const { isReady, isAuthenticated, isDark, isOnline, pendingCount } = useApp();
   const colors = getThemeColors(isDark);
 
   useEffect(() => {
@@ -184,7 +186,17 @@ function AppContent() {
       </View>
     );
   } else if (isAuthenticated) {
-    content = <Navigation />;
+    content = (
+      <View style={{ flex: 1 }}>
+        <SyncStatusBar />
+        <View style={{ flex: 1 }}>
+          {/* Faixa visível consome insets.top; a Screen não duplica. */}
+          <TopSafeAreaConsumedProvider consumed={isSyncStatusBarVisible(isOnline, pendingCount)}>
+            <Navigation />
+          </TopSafeAreaConsumedProvider>
+        </View>
+      </View>
+    );
   } else {
     content = <AuthScreen />;
   }

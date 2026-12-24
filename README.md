@@ -203,6 +203,42 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
   dd/mm/aaaa. Só entram dados da loja ativa; as **fotos dos produtos
   não vão no CSV**. É uma cópia para consulta/conferência — não é o
   backup do banco (ver "Backup semanal do Supabase").
+* **Offline de verdade (Fase 3b)**: sem conexão dá para registrar
+  **venda nova (inclusive a prazo), cliente novo, pagamento a prazo de
+  venda já sincronizada e movimentação manual**. O registro entra numa
+  fila persistente no aparelho (SQLite, por loja/usuário), aparece na
+  hora com o selo "Pendente de sincronização" (estoque baixado, contas
+  a prazo e financeiro somando) e é enviado automaticamente quando a
+  internet volta — em ordem, respeitando dependência (cliente antes da
+  venda) e sem duplicar no reenvio (idempotência por
+  `client_request_id`/PK gerada no aparelho). A faixa no topo mostra
+  sem conexão/pendências/sincronizando e abre a lista de pendências,
+  com "Sincronizar agora" e, em conflito, o motivo em português com
+  "Tentar agora"/"Descartar" — nada é descartado sozinho. Offline,
+  "Sincronizar agora" e "Tentar agora" ficam desabilitados com
+  "Precisa de conexão" escrito junto (tocar sem feedback nenhum era o
+  bug de 2026-12-24); "Descartar" continua ativo, por ser local. Venda
+  registrada offline **nunca é recusada por estoque** na sincronização:
+  ela aconteceu, então o estoque pode ficar negativo e aparece
+  sinalizado em Produtos ("Estoque negativo — confira") para ajuste.
+  Pagamento offline entra no Financeiro na data em que aconteceu, não
+  na da sincronização; o sucesso avisa que será enviado quando houver
+  internet e o detalhe da venda mostra aviso + selo "Pendente de
+  sincronização" na linha do histórico de pagamentos enquanto ele
+  estiver na fila (movimentação manual idem: sucesso offline e selo
+  no Financeiro). **Logout com pendências é bloqueado** (sair
+  apagaria venda não enviada). Editar/excluir, produto, foto, catálogo
+  e configurações continuam exigindo conexão: offline essas ações
+  aparecem **desabilitadas com o motivo escrito junto** ("Precisa de
+  conexão", também na dica acessível), em vez de abrir formulário que
+  só falha ao salvar; se a rede cair no meio de um salvamento, o erro
+  diz o motivo real em português, nunca o genérico sem causa. O
+  catálogo público só reflete o que já
+  sincronizou. Depende da migration `0013`; sem ela, o app continua
+  online-only nas assinaturas antigas e a fila avisa que falta a
+  migration. `expo-sqlite` e `@react-native-community/netinfo` são
+  dependências nativas: funcionam no Expo Go e entram no próximo build
+  para a Play.
 * **Rede lenta/dados móveis**: o login e a abertura do app não esperam
   baixar todos os dados — o app entra com o cache local da loja
   (AsyncStorage, sem URLs de foto/logo) e atualiza em segundo plano; as
@@ -210,6 +246,20 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
   as recargas automáticas (realtime/volta ao app) são agrupadas. As
   requisições têm timeout (25s; 120s para upload no Storage) com
   mensagem de conexão em português, em vez de travar para sempre.
+  Refresh automático (abertura, voltar ao app/desbloquear, realtime,
+  pós-sincronização) que falha por rede/offline é **engolido em
+  silêncio**: cache continua na tela e a faixa "sem conexão" comunica —
+  sem toast, sem cartão de erro e sem `console.error` (que vira aviso
+  na tela no Expo Go; bug de 2026-12-24 ao desbloquear offline).
+  **Pull-to-refresh offline fica desligado**: puxar a lista sem
+  conexão não dispara refresh, spinner nem erro (estourava "falha ao
+  carregar dados da loja" sobre o cache); o botão "Tentar novamente"
+  do cartão de erro também fica desabilitado com o motivo. Online,
+  tudo volta ao normal. Erro só aparece em ação explícita online
+  (pull-to-refresh, "Tentar novamente", salvar) ou quando não é rede. A origem do refresh
+  (`background`/`explicit`, `src/lib/refreshError.ts`) atravessa
+  usuário → loja e pedido explícito durante refresh automático herda
+  a origem explícita na rodada seguinte.
 * **Financeiro**: saldo, entradas e saídas do mês, filtros cumulativos
   por período (data inicial e final em dd/MM/yyyy, com o calendário
   próprio do app, só data sem hora) e por
@@ -300,7 +350,7 @@ src/
   store/AppStore.tsx     Estado global e operações com o Supabase
   theme.ts               Tokens de cor dos temas claro/escuro
 supabase/
-  migrations/            Schema, policies e funções do banco (0001 a 0012)
+  migrations/            Schema, policies e funções do banco (0001 a 0013)
   seed.sql               Dados de demonstração (somente desenvolvimento)
 ```
 
@@ -330,7 +380,17 @@ No SQL Editor do seu projeto Supabase, execute as migrations **nesta ordem**:
 | 10    | `0010_sale_date_and_due_date.sql`    | Data da venda informável e vencimento a prazo sem data passada                                                                                  |
 | 11    | `0011_public_catalog.sql`            | Catálogo por link: apelido/configuração da loja, visibilidade do produto, função pública `get_public_catalog` e bucket público `catalog-photos` |
 | 12    | `0012_product_barcodes.sql`          | Código de barras opcional no produto e na variante, único por loja em cada nível                                                                |
+| 13    | `0013_offline_sync.sql`              | Offline: idempotência de pagamento/movimentação, data do pagamento offline e venda já realizada sem recusa por estoque                          |
 
+A migration `0013` (offline) pode ser aplicada **antes ou depois** do
+app novo, sem janela apertada: colunas e parâmetros novos têm default e
+o app antigo os ignora. O app novo sem a `0013` continua funcionando
+online nas assinaturas antigas; registro offline de pagamento fica na
+fila como conflito nomeando a migration até ela ser aplicada. Ela
+também remove as travas de estoque `>= 0` de produtos/variações —
+estoque negativo sinalizado é consequência aceita da venda offline
+aceita na sincronização; o cadastro continua recusando estoque
+negativo digitado.
 A migration `0012` (código de barras) também pode ser aplicada **antes**
 do app novo, sem janela apertada: as colunas nascem vazias e o app
 antigo as ignora. O app novo sem a `0012` funciona normalmente — salvar
@@ -618,7 +678,7 @@ evita esse problema.
   Expo Go e derruba o app na abertura; atualize para a versão com
   carregamento tardio (no Expo Go o compartilhamento cai para a folha do
   sistema, só com texto). Nos demais casos, confirme que as migrations
-  0001–0012 foram aplicadas, que o `.env` está preenchido e reinicie com
+  0001–0013 foram aplicadas, que o `.env` está preenchido e reinicie com
   `npx expo start -c`.
 - **“O aplicativo ainda não foi conectado ao servidor”**: faltam as
   variáveis `EXPO_PUBLIC_SUPABASE_URL`/`EXPO_PUBLIC_SUPABASE_KEY` no `.env`.
@@ -682,6 +742,12 @@ evita esse problema.
   esmagou a área rolável a zero. Respiro inferior de rodapé/tab bar
   sempre via `bottomInsetPadding` (`src/lib/keyboard.ts`), que limita
   o inset a 34; nunca `Math.max(insets.bottom, N)` direto.
+- **Safe area superior tem um dono só**: normalmente a `Screen`
+  (edge `top`); com a faixa global de sincronização visível acima da
+  navegação, é a faixa quem aplica `insets.top` e a `Screen` sai da
+  edge via `TopSafeAreaConsumedProvider` (`App.tsx`). Sem isso a
+  faixa ficava por trás da barra de status e o inset ainda duplicava
+  abaixo dela (2026-12-24).
 - **Teclado reabrindo ao fechar modal**: todo fechamento de
   modal/diálogo/formulário chama `dismissKeyboard()` antes de fechar
   (`src/lib/keyboard.ts`). Sem isso, no Android o foco volta para a
@@ -700,9 +766,11 @@ evita esse problema.
 
 ### Home presa no carregamento (skeleton infinito)
 
-Se a carga dos dados da loja falhar (sem internet, variável do Supabase
-ausente no ambiente do build ou migration pendente), a Home mostra um
-aviso com "Tentar novamente" em vez de ficar no skeleton. Confira as
+Se a carga dos dados da loja falhar em ação explícita ou por erro que
+não é de rede (variável do Supabase ausente no ambiente do build ou
+migration pendente), a Home mostra um aviso com "Tentar novamente" em
+vez de ficar no skeleton; falha de rede em refresh automático é
+silenciosa e mantém o cache (ver "Rede lenta/dados móveis"). Confira as
 variáveis `EXPO_PUBLIC_SUPABASE_URL`/`EXPO_PUBLIC_SUPABASE_KEY` no
 ambiente EAS do perfil usado e se as migrations foram aplicadas.
 
@@ -819,9 +887,13 @@ usuário e a loja recém-criados.
 
 ## Limitações conhecidas
 
-- Sem modo offline para registrar: consultar abre com o cache local da
-  loja e atualiza em segundo plano, mas registrar venda, produto ou
-  movimentação exige conexão com o Supabase.
+- Offline cobre registrar venda, cliente, pagamento a prazo de venda
+  já sincronizada e movimentação manual. Editar/excluir, produto, foto,
+  catálogo e configurações exigem conexão; pagamento de venda ainda
+  pendente só depois que ela sincronizar. Dois aparelhos vendendo
+  offline ao mesmo tempo só reconciliam na sincronização (a V1 assume
+  um aparelho principal por loja) e o catálogo público pode mostrar
+  peça já vendida offline até sincronizar.
 - Não emite nota fiscal nem integra meios de pagamento; a forma de
   pagamento é apenas um registro.
 - Produto que já foi vendido não pode ser excluído (histórico preservado);
@@ -837,7 +909,9 @@ usuário e a loja recém-criados.
   de fotos do produto e logo da loja (módulos do Expo mockados),
   componentes básicos, seção recolhível e interruptor, leitor de
   código de barras (permissão, trava anti-repetição, lanterna e
-  código desconhecido, câmera mockada), compensação de teclado
+  código desconhecido, câmera mockada), fila offline (ordem,
+  dependência, backoff, conflito sem retry, persistência SQLite
+  simulada e faixa de pendências), compensação de teclado
   iOS/Android e altura do modal com teclado, o padrão das telas de
   lista (cabeçalho fixo, paginação incremental e ação primária
   inferior) e contraste dos

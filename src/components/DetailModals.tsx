@@ -31,9 +31,15 @@ import { buildLabelHtml, canDrawCode128, labelFileName, nextInternalBarcode } fr
 import { Chip } from "./Chip";
 import { Field } from "./Field";
 import { formatDateBR } from "./DateField";
-import { useApp, type Customer, type Product, type Sale } from "../store/AppStore";
+import {
+  useApp,
+  type Customer,
+  type Product,
+  type Sale,
+  type SalePaymentResult,
+} from "../store/AppStore";
 import { getThemeColors } from "../theme";
-import { ActionButtonPair, Button } from "./Button";
+import { ActionButtonPair, Button, offlineReason } from "./Button";
 import { ProductThumbnail } from "./ProductThumbnail";
 import { ShareProductModal } from "./ShareProductModal";
 import { ToastViewport } from "./Toast";
@@ -72,6 +78,8 @@ function DetailShell({
   children,
 }: Readonly<ShellProps>) {
   const colors = getThemeColors(isDark);
+  const { isOnline } = useApp();
+  const offline = isOnline === false;
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<{
     scrollTo: (options: { y: number; animated?: boolean }) => void;
@@ -159,12 +167,19 @@ function DetailShell({
               label: editLabel.split(" ")[0],
               accessibilityLabel: editLabel,
               onPress: handleEdit,
+              // Editar/excluir são online-only (escopo offline v1):
+              // desabilitados com motivo, em vez de abrir formulário
+              // que só falha ao salvar.
+              disabled: offline,
+              disabledReason: offlineReason(offline),
             }}
             secondary={{
               label: deleteLabel.split(" ")[0],
               accessibilityLabel: deleteLabel,
               destructive: true,
               onPress: handleDelete,
+              disabled: offline,
+              disabledReason: offlineReason(offline),
             }}
           />
         </View>
@@ -327,7 +342,8 @@ function ProductBarcodeSection({
   isDark,
 }: Readonly<{ product: Product; isDark: boolean }>) {
   const colors = getThemeColors(isDark);
-  const { products, currentStore, updateProduct } = useApp();
+  const { products, currentStore, updateProduct, isOnline } = useApp();
+  const offline = isOnline === false;
   const [labelQuantity, setLabelQuantity] = useState(12);
   const [labelBusy, setLabelBusy] = useState(false);
 
@@ -451,7 +467,8 @@ function ProductBarcodeSection({
             label="Gerar código interno"
             accessibilityLabel={`Gerar código interno de ${product.name}`}
             secondary
-            disabled={labelBusy}
+            disabled={labelBusy || offline}
+            disabledReason={offlineReason(offline)}
             loading={labelBusy}
             onPress={() => void generateInternalCode()}
           />
@@ -700,6 +717,7 @@ function FiadoSection({
   const colors = getThemeColors(isDark);
   const balance = saleBalance(sale);
   const status = receivableStatus(sale);
+  const pendingPayments = sale.payments.filter((payment) => payment.pending);
   let statusColor: string = colors.warning;
   if (status === "vencido") statusColor = colors.danger;
   else if (status === "pago") statusColor = colors.success;
@@ -720,6 +738,18 @@ function FiadoSection({
           {RECEIVABLE_STATUS_LABEL[status]}
         </Text>
       </View>
+      {pendingPayments.length > 0 ? (
+        <Text
+          testID="sale-pending-payment"
+          accessibilityLiveRegion="polite"
+          className="mb-2 text-sm font-semibold"
+          style={{ color: colors.warning }}
+        >
+          {pendingPayments.length === 1
+            ? "Pagamento pendente de sincronização — registrado sem conexão, será enviado quando houver internet."
+            : `${pendingPayments.length} pagamentos pendentes de sincronização — registrados sem conexão, serão enviados quando houver internet.`}
+        </Text>
+      ) : null}
       {sale.payments.length > 0 ? (
         <View className="mt-2">
           <Text className="mb-2 text-base font-bold" style={{ color: colors.text }}>
@@ -728,12 +758,19 @@ function FiadoSection({
           {sale.payments.map((payment) => (
             <View
               key={payment.id}
-              className="flex-row items-center justify-between border-b py-2"
+              className="flex-row items-center justify-between gap-3 border-b py-2"
               style={{ borderColor: colors.border }}
             >
-              <Text className="text-base" style={{ color: colors.muted }}>
-                {new Date(payment.paidAt).toLocaleDateString("pt-BR")} · {payment.method}
-              </Text>
+              <View className="flex-1">
+                <Text className="text-base" style={{ color: colors.muted }}>
+                  {new Date(payment.paidAt).toLocaleDateString("pt-BR")} · {payment.method}
+                </Text>
+                {payment.pending ? (
+                  <Text className="mt-1 text-sm font-semibold" style={{ color: colors.warning }}>
+                    Pendente de sincronização
+                  </Text>
+                ) : null}
+              </View>
               <Text className="text-base font-semibold" style={{ color: colors.success }}>
                 {money(payment.amount)}
               </Text>
@@ -776,7 +813,7 @@ type SaleDetailProps = {
   onClose: () => void;
   onEdit: (sale: Sale) => void;
   onDelete: (sale: Sale) => void;
-  onRegisterPayment: (saleId: string, amount: number, method: string) => Promise<number>;
+  onRegisterPayment: (saleId: string, amount: number, method: string) => Promise<SalePaymentResult>;
 };
 
 const PAYMENT_METHODS = ["Pix", "Dinheiro", "Cartão"];
@@ -825,10 +862,20 @@ export function SaleDetailModal({
 
   const submitPayment = async (amount: number, method: string) => {
     try {
-      const remaining = await onRegisterPayment(sale.id, amount, method);
+      const { remaining, pending } = await onRegisterPayment(sale.id, amount, method);
       dismissKeyboard();
       setPaymentOpen(false);
-      if (remaining > 0) {
+      if (pending) {
+        // Offline: avisa que ficou na fila (como na venda) e mantém o
+        // detalhe aberto para o selo no histórico ficar visível —
+        // inclusive quando quita, em vez de fechar como no online.
+        notifySuccess(
+          remaining > 0
+            ? `Pagamento registrado sem conexão: será enviado quando houver internet. Ainda faltam ${money(remaining)}.`
+            : "Pagamento registrado sem conexão: será enviado quando houver internet. Venda a prazo quitada.",
+        );
+        setScrollToEndSignal((signal) => signal + 1);
+      } else if (remaining > 0) {
         notifySuccess(`Pagamento registrado. Ainda faltam ${money(remaining)}.`);
       } else {
         notifySuccess("Venda a prazo quitada. Pagamento registrado no Financeiro.");
@@ -876,7 +923,9 @@ export function SaleDetailModal({
       onClose={onClose}
       editLabel="Editar venda"
       onEdit={() => {
-        const blockedReason = saleEditBlockedReason(sale);
+        const blockedReason = sale.pending
+          ? "Esta venda ainda está pendente de sincronização. Assim que ela enviar, você pode editar."
+          : saleEditBlockedReason(sale);
         if (blockedReason) {
           setEditFeedback(blockedReason);
           setScrollToEndSignal((signal) => signal + 1);
@@ -886,7 +935,16 @@ export function SaleDetailModal({
         onEdit(sale);
       }}
       deleteLabel="Excluir venda"
-      onDelete={() => onDelete(sale)}
+      onDelete={() => {
+        if (sale.pending) {
+          setEditFeedback(
+            "Esta venda ainda está pendente de sincronização e não pode ser excluída ainda.",
+          );
+          setScrollToEndSignal((signal) => signal + 1);
+          return;
+        }
+        onDelete(sale);
+      }}
       scrollToEndSignal={scrollToEndSignal}
     >
       <View className="flex-row items-center gap-4 py-4">
@@ -928,6 +986,11 @@ export function SaleDetailModal({
           </Text>
         </View>
       ))}
+      {sale.pending ? (
+        <Text className="mb-2 text-sm font-semibold" style={{ color: colors.warning }}>
+          Pendente de sincronização — registrada sem conexão, será enviada quando houver internet.
+        </Text>
+      ) : null}
       <InfoRow label="Data" value={date.toLocaleDateString("pt-BR")} isDark={isDark} />
       <InfoRow
         label="Hora"
@@ -954,6 +1017,13 @@ export function SaleDetailModal({
           isDark={isDark}
           paymentOpen={paymentOpen}
           onOpenPayment={() => {
+            if (sale.pending) {
+              setEditFeedback(
+                "Esta venda ainda está pendente de sincronização. Assim que ela enviar, você registra o pagamento.",
+              );
+              setScrollToEndSignal((signal) => signal + 1);
+              return;
+            }
             setPaymentOpen(true);
             setScrollToEndSignal((signal) => signal + 1);
           }}

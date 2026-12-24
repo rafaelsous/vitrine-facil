@@ -10,6 +10,7 @@ import {
   EmptyState,
   Field,
   ListCountLabel,
+  offlineReason,
   Screen,
   SearchField,
   Title,
@@ -47,7 +48,9 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
     deleteCustomer,
     isDark,
     isStoreDataReady,
+    isOnline,
   } = useApp();
+  const offline = isOnline === false;
   const colors = getThemeColors(isDark);
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string>();
@@ -105,9 +108,14 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
     }
     const data = { name: name.trim(), phone: phone.trim() || null, notes: notes.trim() || null };
     try {
+      let queued = false;
       if (editingId) await updateCustomer(editingId, data);
-      else await addCustomer(data);
-      notifySuccess(editingId ? "Cliente atualizado." : "Cliente cadastrado.");
+      else queued = (await addCustomer(data)).pending === true;
+      let successMessage = editingId ? "Cliente atualizado." : "Cliente cadastrado.";
+      if (queued) {
+        successMessage = "Cliente cadastrado sem conexão: será enviado quando houver internet.";
+      }
+      notifySuccess(successMessage);
       reset();
     } catch (error) {
       notifyError(
@@ -348,6 +356,9 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
               label: editingId ? "Salvar edição" : "Salvar",
               accessibilityLabel: editingId ? "Salvar edição" : "Salvar cliente",
               onPress: save,
+              // Cliente novo entra na fila offline; editar é online-only.
+              disabled: offline && Boolean(editingId),
+              disabledReason: offlineReason(offline && Boolean(editingId)),
             }}
             secondary={{ label: "Cancelar", onPress: reset }}
           />

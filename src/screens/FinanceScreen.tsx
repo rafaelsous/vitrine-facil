@@ -11,6 +11,8 @@ import {
   CollapsibleSection,
   EmptyState,
   Field,
+  offlineReason,
+  OfflineHint,
   Screen,
   Title,
   useCloseOnBlur,
@@ -137,8 +139,109 @@ function ResultsSummaryStrip({
   );
 }
 
+/** Resumo do mês corrente (entradas, saídas e saldo). */
+function currentMonthSummary(entries: FinanceEntry[]): MonthSummary {
+  const now = new Date();
+  const monthEntries = entries.filter((entry) => {
+    const date = new Date(entry.date);
+    return date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
+  });
+  const income = monthEntries
+    .filter((entry) => entry.type === "income")
+    .reduce((total, entry) => total + entry.amount, 0);
+  const expenses = monthEntries
+    .filter((entry) => entry.type === "expense")
+    .reduce((total, entry) => total + entry.amount, 0);
+  return { income, expenses, balance: income - expenses };
+}
+
+/** Rótulo do período filtrado ("01/12/2026 até hoje · "), vazio sem filtro. */
+function periodLabelText(startDate: Date | null, endDate: Date | null): string {
+  if (!startDate && !endDate) return "";
+  const startLabel = startDate ? formatDateBR(startDate) : "Início";
+  const endLabel = endDate ? formatDateBR(endDate) : "hoje";
+  return `${startLabel} até ${endLabel} · `;
+}
+
+/**
+ * Cartão de uma movimentação. Editar/Excluir só em lançamento manual
+ * já sincronizado; offline ficam desabilitados com o motivo (a
+ * explicação aparece uma vez acima da lista, não em cada cartão).
+ */
+function EntryCard({
+  entry,
+  offline,
+  onEdit,
+  onDelete,
+}: Readonly<{
+  entry: FinanceEntry;
+  offline: boolean;
+  onEdit: (entry: FinanceEntry) => void;
+  onDelete: (entry: FinanceEntry) => void;
+}>) {
+  const { isDark } = useApp();
+  const colors = getThemeColors(isDark);
+  const isIncome = entry.type === "income";
+  const isLinkedSale = Boolean(entry.saleId);
+  return (
+    <Card className="mb-3">
+      <View className="flex-row items-start justify-between gap-3">
+        <View className="flex-1">
+          <Text className="text-base font-semibold" style={{ color: colors.text }}>
+            {entry.description}
+          </Text>
+          <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
+            {formatDateBR(new Date(entry.date))} · {isIncome ? "Entrada" : "Saída"}
+          </Text>
+          {isLinkedSale && (
+            <View className="mt-1 flex-row items-center gap-1">
+              <Link2 color={colors.muted} size={14} />
+              <Text className="text-sm" style={{ color: colors.muted }}>
+                Vinculada a uma venda
+              </Text>
+            </View>
+          )}
+        </View>
+        <Text
+          className="text-base font-bold"
+          style={{ color: isIncome ? colors.success : colors.danger }}
+        >
+          {isIncome ? "+" : "-"}
+          {money(entry.amount)}
+        </Text>
+      </View>
+      {entry.pending ? (
+        <Text className="mt-1 text-sm font-semibold" style={{ color: colors.warning }}>
+          Pendente de sincronização
+        </Text>
+      ) : null}
+      {!isLinkedSale && !entry.pending && (
+        <View className="mt-1 flex-row gap-2">
+          <ActionLink
+            label="Editar"
+            accessibilityLabel={`Editar movimentação ${entry.description}`}
+            onPress={() => onEdit(entry)}
+            disabled={offline}
+            disabledReason={offlineReason(offline)}
+          />
+          <ActionLink
+            label="Excluir"
+            accessibilityLabel={`Excluir movimentação ${entry.description}`}
+            tone="danger"
+            onPress={() => onDelete(entry)}
+            disabled={offline}
+            disabledReason={offlineReason(offline)}
+          />
+        </View>
+      )}
+    </Card>
+  );
+}
+
 export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNavigation }>) {
-  const { entries, addEntry, updateEntry, deleteEntry, isDark, isStoreDataReady } = useApp();
+  const { entries, addEntry, updateEntry, deleteEntry, isDark, isStoreDataReady, isOnline } =
+    useApp();
+  const offline = isOnline === false;
   const colors = getThemeColors(isDark);
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string>();
@@ -151,20 +254,7 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
   // Tipos marcados no filtro; vazio = entradas e saídas.
   const [typeFilter, setTypeFilter] = useState<EntryType[]>([]);
 
-  const monthSummary = useMemo(() => {
-    const now = new Date();
-    const monthEntries = entries.filter((entry) => {
-      const date = new Date(entry.date);
-      return date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
-    });
-    const income = monthEntries
-      .filter((entry) => entry.type === "income")
-      .reduce((total, entry) => total + entry.amount, 0);
-    const expenses = monthEntries
-      .filter((entry) => entry.type === "expense")
-      .reduce((total, entry) => total + entry.amount, 0);
-    return { income, expenses, balance: income - expenses };
-  }, [entries]);
+  const monthSummary = useMemo(() => currentMonthSummary(entries), [entries]);
 
   const hasDateFilter = Boolean(startDate || endDate);
   const hasFilter = hasDateFilter || typeFilter.length > 0;
@@ -242,10 +332,16 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
     try {
+      let queued = false;
       if (editingId)
         await updateEntry(editingId, { description: description.trim(), amount: value });
-      else await addEntry({ type, description: description.trim(), amount: value });
-      notifySuccess(editingId ? "Movimentação atualizada." : "Movimentação registrada.");
+      else queued = await addEntry({ type, description: description.trim(), amount: value });
+      let successMessage = editingId ? "Movimentação atualizada." : "Movimentação registrada.";
+      if (queued) {
+        successMessage =
+          "Movimentação registrada sem conexão: será enviada quando houver internet.";
+      }
+      notifySuccess(successMessage);
       reset();
     } catch (error) {
       notifyError(
@@ -276,61 +372,7 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
       );
   };
 
-  let periodLabel = "";
-  if (hasDateFilter) {
-    const startLabel = startDate ? formatDateBR(startDate) : "Início";
-    const endLabel = endDate ? formatDateBR(endDate) : "hoje";
-    periodLabel = `${startLabel} até ${endLabel} · `;
-  }
-
-  const renderEntry = (entry: FinanceEntry) => {
-    const isIncome = entry.type === "income";
-    const isLinkedSale = Boolean(entry.saleId);
-    return (
-      <Card className="mb-3">
-        <View className="flex-row items-start justify-between gap-3">
-          <View className="flex-1">
-            <Text className="text-base font-semibold" style={{ color: colors.text }}>
-              {entry.description}
-            </Text>
-            <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
-              {formatDateBR(new Date(entry.date))} · {isIncome ? "Entrada" : "Saída"}
-            </Text>
-            {isLinkedSale && (
-              <View className="mt-1 flex-row items-center gap-1">
-                <Link2 color={colors.muted} size={14} />
-                <Text className="text-sm" style={{ color: colors.muted }}>
-                  Vinculada a uma venda
-                </Text>
-              </View>
-            )}
-          </View>
-          <Text
-            className="text-base font-bold"
-            style={{ color: isIncome ? colors.success : colors.danger }}
-          >
-            {isIncome ? "+" : "-"}
-            {money(entry.amount)}
-          </Text>
-        </View>
-        {!isLinkedSale && (
-          <View className="mt-1 flex-row gap-2">
-            <ActionLink
-              label="Editar"
-              accessibilityLabel={`Editar movimentação ${entry.description}`}
-              onPress={() => edit(entry)}
-            />
-            <ActionLink
-              label="Excluir"
-              accessibilityLabel={`Excluir movimentação ${entry.description}`}
-              tone="danger"
-              onPress={() => confirmDelete(entry)}
-            />
-          </View>
-        )}
-      </Card>
-    );
-  };
+  const periodLabel = periodLabelText(startDate, endDate);
 
   const renderEmptyList = () => {
     if (entries.length === 0) {
@@ -488,11 +530,16 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
             </CollapsibleSection>
           )}
 
+          {offline ? (
+            <OfflineHint text="Precisa de conexão para editar ou excluir movimentações" />
+          ) : null}
           <FlatList
             style={{ flex: 1 }}
             data={entryList.visibleItems}
             keyExtractor={(item) => item.id}
-            renderItem={({ item }) => renderEntry(item)}
+            renderItem={({ item }) => (
+              <EntryCard entry={item} offline={offline} onEdit={edit} onDelete={confirmDelete} />
+            )}
             onEndReached={entryList.loadMore}
             onEndReachedThreshold={0.4}
             keyboardShouldPersistTaps="handled"
@@ -534,7 +581,13 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
       <BottomActionBar>
         {open ? (
           <ActionButtonPair
-            primary={{ label: "Salvar", onPress: save }}
+            primary={{
+              label: "Salvar",
+              onPress: save,
+              // Movimentação nova entra na fila offline; editar é online-only.
+              disabled: offline && Boolean(editingId),
+              disabledReason: offlineReason(offline && Boolean(editingId)),
+            }}
             secondary={{ label: "Cancelar", onPress: reset }}
           />
         ) : (

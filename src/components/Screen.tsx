@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import { RefreshControl, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -10,6 +10,26 @@ import { AppKeyboardAvoidingView } from "./AppKeyboardAvoidingView";
 type ScrollHandle = {
   scrollTo: (options: { x?: number; y?: number; animated?: boolean }) => void;
 };
+
+/**
+ * Quem consome a safe area superior: normalmente a própria Screen
+ * (edge "top"). Quando a faixa global de sincronização está visível
+ * acima da navegação, é ela quem aplica insets.top — sem este sinal,
+ * a faixa ficava por trás da barra de status e a Screen ainda
+ * somava o inset abaixo dela, duplicando o respiro (2026-12-24).
+ */
+const TopSafeAreaConsumedContext = createContext(false);
+
+export function TopSafeAreaConsumedProvider({
+  consumed,
+  children,
+}: Readonly<{ consumed: boolean; children: ReactNode }>) {
+  return (
+    <TopSafeAreaConsumedContext.Provider value={consumed}>
+      {children}
+    </TopSafeAreaConsumedContext.Provider>
+  );
+}
 
 /**
  * Estrutura comum das telas.
@@ -40,7 +60,8 @@ export function Screen({
   /** Chamado ao rolar perto do fim (paginação incremental das listas). */
   onNearEnd?: () => void;
 }>) {
-  const { isDark, isRefreshing, refreshCurrentStore } = useApp();
+  const { isDark, isOnline, isRefreshing, refreshCurrentStore } = useApp();
+  const topSafeAreaConsumed = useContext(TopSafeAreaConsumedContext);
   const internalScrollRef = useRef<ScrollHandle>(null);
   useEffect(() => {
     if (scrollToTopSignal > 0) {
@@ -49,6 +70,10 @@ export function Screen({
   }, [scrollToTopSignal]);
   const colors = getThemeColors(isDark);
   const refresh = async () => {
+    // Offline o pull-to-refresh fica desligado (enabled=false): sem
+    // disparo, sem spinner e sem cartão/toast de erro — a faixa
+    // global já comunica a falta de conexão (2026-12-24).
+    if (!isOnline) return;
     try {
       await refreshCurrentStore();
     } catch (error) {
@@ -82,7 +107,8 @@ export function Screen({
       refreshControl={
         refreshable ? (
           <RefreshControl
-            refreshing={isRefreshing}
+            enabled={isOnline}
+            refreshing={isOnline && isRefreshing}
             onRefresh={refresh}
             tintColor={colors.primaryText}
             colors={[colors.primary]}
@@ -105,8 +131,13 @@ export function Screen({
     // redimensionar com o teclado (barra de ação logo abaixo do
     // cabeçalho, vão vazio enorme abaixo dela). Só edge "top": o
     // inferior é da tab bar/barra de ação, e inset inferior com
-    // teclado aberto disputa altura com o conteúdo.
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={["top"]}>
+    // teclado aberto disputa altura com o conteúdo. Com a faixa de
+    // sincronização visível, ela já consumiu o inset superior e a
+    // edge sai para não duplicar (ver TopSafeAreaConsumedProvider).
+    <SafeAreaView
+      style={{ flex: 1, backgroundColor: colors.background }}
+      edges={topSafeAreaConsumed ? [] : ["top"]}
+    >
       <AppKeyboardAvoidingView className="flex-1">{content}</AppKeyboardAvoidingView>
     </SafeAreaView>
   );

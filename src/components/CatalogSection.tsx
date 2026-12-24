@@ -3,7 +3,7 @@ import { Share, Text, View } from "react-native";
 import QRCode from "react-native-qrcode-svg";
 import { TriangleAlert } from "lucide-react-native";
 
-import { Button } from "./Button";
+import { Button, offlineReason } from "./Button";
 import { Card } from "./Card";
 import { Chip } from "./Chip";
 import { Field } from "./Field";
@@ -158,7 +158,8 @@ export function CatalogSection({
   canEdit: boolean;
   onSave: (settings: CatalogSettings) => Promise<string | undefined>;
 }>) {
-  const { isDark } = useApp();
+  const { isDark, isOnline } = useApp();
+  const offline = isOnline === false;
   const colors = getThemeColors(isDark);
   const [enabled, setEnabled] = useState(store.catalogEnabled);
   const [slug, setSlug] = useState(store.slug ?? suggestCatalogSlug(store.name));
@@ -349,6 +350,7 @@ export function CatalogSection({
               : "Desligado: nada da loja fica público."
           }
           value={enabled}
+          disabled={offline}
           onValueChange={toggleEnabled}
           accessibilityLabel="Ligar ou desligar o catálogo por link"
         />
@@ -366,6 +368,7 @@ export function CatalogSection({
         helperText={slugError ? undefined : `Seu link fica: ${catalogLink(slug.trim())}`}
         error={slugTouched ? (slugError ?? undefined) : undefined}
         autoCapitalize="none"
+        editable={!offline}
       />
       {slugChanged ? (
         <Text className="-mt-2 mb-4 text-sm font-semibold" style={{ color: colors.warning }}>
@@ -386,6 +389,7 @@ export function CatalogSection({
         keyboardType="phone-pad"
         helperText="Este número fica visível para qualquer pessoa com o link do catálogo. Sem número, o catálogo funciona só como vitrine, sem botão de pedido."
         error={phoneTouched ? (phoneError ?? undefined) : undefined}
+        editable={!offline}
       />
 
       <Text className="mb-2 text-base font-semibold" style={{ color: colors.text }}>
@@ -413,6 +417,8 @@ export function CatalogSection({
         accessibilityLabel="Salvar configuração do catálogo"
         onPress={() => void save()}
         loading={busy}
+        disabled={offline}
+        disabledReason={offlineReason(offline)}
       />
 
       {feedback ? <CatalogFeedbackBanner feedback={feedback} /> : null}

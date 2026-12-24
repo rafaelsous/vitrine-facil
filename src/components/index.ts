@@ -1,5 +1,11 @@
 export { ActionLink } from "./ActionLink";
-export { ActionButtonPair, Button } from "./Button";
+export {
+  ActionButtonPair,
+  Button,
+  OFFLINE_DISABLED_REASON,
+  OfflineHint,
+  offlineReason,
+} from "./Button";
 export { Card } from "./Card";
 export { Chip } from "./Chip";
 export { EmptyState } from "./EmptyState";
