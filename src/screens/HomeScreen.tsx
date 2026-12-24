@@ -45,9 +45,13 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
     refreshCurrentStore,
   } = useApp();
   const colors = getThemeColors(isDark);
+  const [scrollToTopSignal, setScrollToTopSignal] = useState(0);
   const tour = useScreenTour("inicio", {
     navigation,
     blocked: !isStoreDataReady || Boolean(storeDataError),
+    // Tour sempre começa do topo: com a Home rolada, o card de
+    // saldo ficava cortado e o anel nascia fora do lugar.
+    onBeforeShow: () => setScrollToTopSignal((signal) => signal + 1),
   });
   const [failedLogoPath, setFailedLogoPath] = useState<string>();
   const [valuesHidden, setValuesHidden] = useState(false);
@@ -116,7 +120,7 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
   }
 
   return (
-    <Screen scroll>
+    <Screen scroll scrollToTopSignal={scrollToTopSignal}>
       <View className="mb-5 mt-4 flex-row items-center gap-4">
         <View
           className="h-20 w-20 items-center justify-center overflow-hidden rounded-3xl border-2"

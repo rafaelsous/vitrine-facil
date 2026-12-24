@@ -17,6 +17,7 @@ import {
   Title,
   ToggleRow,
   useCloseOnBlur,
+  useResetOnBlur,
   useListRefreshControl,
   type BlurNavigation,
   formatIntegerInput,
@@ -299,6 +300,11 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
     reset();
     setVariantsOpen(false);
     setDetailProductId(undefined);
+  });
+  // Busca e filtro de estoque voltam ao padrão ao trocar de aba.
+  useResetOnBlur(navigation, () => {
+    setQuery("");
+    setStockFilter("all");
   });
 
   const startNew = () => {

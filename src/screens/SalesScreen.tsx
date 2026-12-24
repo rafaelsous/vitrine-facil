@@ -13,6 +13,7 @@ import {
   money,
   normalizeSearch,
   useCloseOnBlur,
+  useResetOnBlur,
   useListRefreshControl,
 } from "../components/UI";
 import { formatDateBR } from "../components/DateField";
@@ -183,6 +184,8 @@ export function SalesScreen({
     setEditingSale(null);
     setDetailSaleId(undefined);
   });
+  // Busca volta ao padrão ao trocar de aba.
+  useResetOnBlur(navigation, () => setQuery(""));
   const refreshControl = useListRefreshControl("Não foi possível atualizar as vendas.");
 
   const openNewSale = () => {

@@ -1,5 +1,6 @@
 import { Text, View } from "react-native";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react-native";
+import { NavigationContext } from "@react-navigation/native";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react-native";
 
 import { CollapsibleSection } from "../components/CollapsibleSection";
 import { ToggleRow } from "../components/ToggleRow";
@@ -28,6 +29,24 @@ function findByStyle(node: JsonNode | string | null, match: Record<string, unkno
     }
   }
   throw new Error("nó não encontrado");
+}
+
+/** Navegação falsa que captura blur/focus como a troca de aba faz. */
+function fakeNavigation() {
+  const listeners: Record<"blur" | "focus", (() => void)[]> = { blur: [], focus: [] };
+  const unsubscribe = jest.fn();
+  const navigation = {
+    addListener: (event: "blur" | "focus", callback: () => void) => {
+      listeners[event].push(callback);
+      return unsubscribe;
+    },
+  };
+  return {
+    navigation: navigation as never,
+    unsubscribe,
+    blur: async () => act(async () => listeners.blur.forEach((callback) => callback())),
+    focus: async () => act(async () => listeners.focus.forEach((callback) => callback())),
+  };
 }
 
 describe("CollapsibleSection", () => {
@@ -112,6 +131,84 @@ describe("CollapsibleSection", () => {
         backgroundColor: themeColors.light.selectedSurface,
       }),
     ).toThrow();
+  });
+
+  it("sair da tela fecha a seção e voltar continua fechada", async () => {
+    const nav = fakeNavigation();
+    const onOpenChange = jest.fn();
+    await render(
+      <NavigationContext.Provider value={nav.navigation}>
+        <CollapsibleSection title="Exportar dados da loja" onOpenChange={onOpenChange}>
+          <Text>Arquivos</Text>
+        </CollapsibleSection>
+      </NavigationContext.Provider>,
+    );
+
+    await fireEvent.press(
+      screen.getByLabelText("Exportar dados da loja. Toque para exibir as opções."),
+    );
+    expect(screen.getByText("Arquivos")).toBeTruthy();
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+
+    await nav.blur();
+    expect(screen.queryByText("Arquivos")).toBeNull();
+    expect(
+      screen.getByLabelText("Exportar dados da loja. Toque para exibir as opções.").props
+        .accessibilityState.expanded,
+    ).toBe(false);
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+    expect(onOpenChange).toHaveBeenCalledTimes(2);
+
+    // Voltar não reabre nem avisa fechamento de novo.
+    await nav.focus();
+    expect(screen.queryByText("Arquivos")).toBeNull();
+    expect(onOpenChange).toHaveBeenCalledTimes(2);
+
+    // E continua abrindo normalmente pelo título.
+    await fireEvent.press(
+      screen.getByLabelText("Exportar dados da loja. Toque para exibir as opções."),
+    );
+    expect(screen.getByText("Arquivos")).toBeTruthy();
+  });
+
+  it("fecha todas as seções abertas da tela no mesmo blur", async () => {
+    const nav = fakeNavigation();
+    await render(
+      <NavigationContext.Provider value={nav.navigation}>
+        <CollapsibleSection title="Catálogo por link">
+          <Text>Configuração do catálogo</Text>
+        </CollapsibleSection>
+        <CollapsibleSection title="Filtros">
+          <Text>Opções de filtro</Text>
+        </CollapsibleSection>
+      </NavigationContext.Provider>,
+    );
+    await fireEvent.press(screen.getByLabelText("Catálogo por link. Toque para exibir as opções."));
+    await fireEvent.press(screen.getByLabelText("Filtros. Toque para exibir as opções."));
+    expect(screen.getByText("Configuração do catálogo")).toBeTruthy();
+    expect(screen.getByText("Opções de filtro")).toBeTruthy();
+
+    await nav.blur();
+    await nav.focus();
+    expect(screen.queryByText("Configuração do catálogo")).toBeNull();
+    expect(screen.queryByText("Opções de filtro")).toBeNull();
+  });
+
+  it("defaultOpen só fecha depois de sair, não no foco inicial", async () => {
+    const nav = fakeNavigation();
+    await render(
+      <NavigationContext.Provider value={nav.navigation}>
+        <CollapsibleSection title="Exportar dados" defaultOpen>
+          <Text>Botão CSV</Text>
+        </CollapsibleSection>
+      </NavigationContext.Provider>,
+    );
+    await nav.focus();
+    expect(screen.getByText("Botão CSV")).toBeTruthy();
+
+    await nav.blur();
+    await nav.focus();
+    expect(screen.queryByText("Botão CSV")).toBeNull();
   });
 });
 

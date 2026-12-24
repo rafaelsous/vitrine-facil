@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { RefreshControl, Text } from "react-native";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react-native";
 
@@ -7,6 +7,7 @@ import {
   ListCountLabel,
   SearchField,
   useCloseOnBlur,
+  useResetOnBlur,
   useListRefreshControl,
   type BlurNavigation,
 } from "../components/ListScreen";
@@ -143,6 +144,50 @@ describe("useCloseOnBlur", () => {
     await render(<CloseOnBlurProbe close={close} />);
     expect(screen.getByText("formulário")).toBeTruthy();
     expect(close).not.toHaveBeenCalled();
+  });
+});
+
+function FilterProbe({ navigation }: Readonly<{ navigation: BlurNavigation }>) {
+  const [query, setQuery] = useState("");
+  const [chip, setChip] = useState("all");
+  useResetOnBlur(navigation, () => {
+    setQuery("");
+    setChip("all");
+  });
+  return (
+    <>
+      <Text>{`busca:${query || "limpa"} filtro:${chip}`}</Text>
+      <Text
+        onPress={() => {
+          setQuery("vestido");
+          setChip("low");
+        }}
+      >
+        filtrar
+      </Text>
+    </>
+  );
+}
+
+describe("useResetOnBlur", () => {
+  it("blur reseta busca e filtro; focus sozinho não reseta nem reabre filtro", async () => {
+    const listeners: Record<"blur" | "focus", (() => void)[]> = { blur: [], focus: [] };
+    const navigation: BlurNavigation = {
+      addListener: (event, callback) => {
+        listeners[event].push(callback);
+        return () => undefined;
+      },
+    };
+    await render(<FilterProbe navigation={navigation} />);
+    await fireEvent.press(screen.getByText("filtrar"));
+    expect(screen.getByText("busca:vestido filtro:low")).toBeTruthy();
+    // Voltar para a tela (focus) sem ter saído não mexe no filtro.
+    await act(async () => listeners.focus.forEach((callback) => callback()));
+    expect(screen.getByText("busca:vestido filtro:low")).toBeTruthy();
+    // Sair da aba reseta; voltar encontra o padrão limpo.
+    await act(async () => listeners.blur.forEach((callback) => callback()));
+    await act(async () => listeners.focus.forEach((callback) => callback()));
+    expect(screen.getByText("busca:limpa filtro:all")).toBeTruthy();
   });
 });
 

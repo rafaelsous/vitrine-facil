@@ -12,7 +12,8 @@
  * (telas não vistas) ao criar a conta; quem entra sem registro é
  * conta que já existia antes do tour (ou trocou de aparelho) e é
  * marcado como visto em silêncio, sem interrupção. "Rever o tour"
- * limpa as marcas mantendo o registro, e as dicas voltam.
+ * limpa as marcas e recomeça pelo Início, seguindo a ordem das
+ * abas até a Conta.
  */
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
@@ -26,6 +27,22 @@ export const TOUR_SCREENS: TourScreen[] = [
   "financeiro",
   "conta",
 ];
+
+/** Nome de cada aba na navegação, na mesma ordem das abas do app. */
+export const TOUR_TAB_NAMES: Record<TourScreen, string> = {
+  inicio: "Início",
+  produtos: "Produtos",
+  vendas: "Vendas",
+  clientes: "Clientes",
+  financeiro: "Financeiro",
+  conta: "Conta",
+};
+
+/** Próxima tela na ordem das abas; `null` depois da Conta. */
+export function nextTourScreen(screen: TourScreen): TourScreen | null {
+  const index = TOUR_SCREENS.indexOf(screen);
+  return TOUR_SCREENS[index + 1] ?? null;
+}
 
 export type TourStep = { title: string; text: string };
 
@@ -144,6 +161,10 @@ export function tourStorageKey(userId: string): string {
   return `vitrine-facil-tour-v1-${userId}`;
 }
 
+function tourReplayStorageKey(userId: string): string {
+  return `${tourStorageKey(userId)}-replay`;
+}
+
 /** Lê o registro; `null` = sem registro (conta anterior ao tour). */
 export async function loadTourState(userId: string): Promise<TourState | null> {
   try {
@@ -174,6 +195,7 @@ export async function saveTourState(userId: string, state: TourState): Promise<v
 /** Conta nova: registro nasce com todas as telas não vistas. */
 export async function initializeTourForNewAccount(userId: string): Promise<void> {
   await saveTourState(userId, {});
+  await clearTourReplay(userId);
 }
 
 /** Conta existente na atualização: todas vistas, em silêncio. */
@@ -195,9 +217,48 @@ export async function markTourScreen(
 export async function skipAllTourScreens(userId: string): Promise<void> {
   const state = Object.fromEntries(TOUR_SCREENS.map((screen) => [screen, "pulada"])) as TourState;
   await saveTourState(userId, state);
+  await clearTourReplay(userId);
 }
 
 /** "Rever o tour": limpa as marcas, mantendo o registro. */
 export async function resetTour(userId: string): Promise<void> {
   await saveTourState(userId, {});
+  await clearTourReplay(userId);
+}
+
+/**
+ * Revisão guiada ("Rever o tour das telas"): começa no Início e
+ * segue a ordem das abas. O marcador guarda a tela atual da revisão
+ * para, ao concluir ou pular uma tela, abrir a próxima sozinho —
+ * sem isso, rever a partir da Conta abria o tour na própria Conta.
+ * Fora da revisão (conta nova explorando), nada navega sozinho.
+ */
+export async function startTourReplay(userId: string): Promise<void> {
+  await saveTourState(userId, {});
+  await setTourReplayScreen(userId, "inicio");
+}
+
+export async function loadTourReplayScreen(userId: string): Promise<TourScreen | null> {
+  try {
+    const raw = await AsyncStorage.getItem(tourReplayStorageKey(userId));
+    return TOUR_SCREENS.includes(raw as TourScreen) ? (raw as TourScreen) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setTourReplayScreen(
+  userId: string,
+  screen: TourScreen | null,
+): Promise<void> {
+  try {
+    if (screen === null) await AsyncStorage.removeItem(tourReplayStorageKey(userId));
+    else await AsyncStorage.setItem(tourReplayStorageKey(userId), screen);
+  } catch {
+    // Idem saveTourState: ajuda nunca quebra a tela.
+  }
+}
+
+export async function clearTourReplay(userId: string): Promise<void> {
+  await setTourReplayScreen(userId, null);
 }

@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react-native";
+import { NavigationContext } from "@react-navigation/native";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react-native";
 
 import { AccountScreen } from "../screens/AccountScreen";
 
@@ -120,11 +121,19 @@ describe("aba Conta reorganizada", () => {
     await fireEvent.press(
       screen.getByLabelText("Exportar dados da loja. Toque para exibir as opções."),
     );
-    // Começa com os quatro selecionados; desmarca clientes e financeiro.
+    // Começa sem nenhum selecionado; selecionar todos pelo cabeçalho
+    // mostra um botão só, "Exportar todos".
+    expect(screen.getByText(/Nenhum selecionado/)).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Selecionar todos os arquivos"));
     expect(screen.getByText("4 tipos selecionados para o ZIP.")).toBeTruthy();
+    expect(screen.getByText("Exportar todos")).toBeTruthy();
+    expect(screen.queryByText("Exportar selecionados")).toBeNull();
+    // Desmarca clientes e financeiro: o mesmo botão vira "selecionados".
     await fireEvent.press(screen.getByLabelText("Selecionar clientes para exportar junto"));
     await fireEvent.press(screen.getByLabelText("Selecionar financeiro para exportar junto"));
     expect(screen.getByText("2 tipos selecionados para o ZIP.")).toBeTruthy();
+    expect(screen.getByText("Exportar selecionados")).toBeTruthy();
+    expect(screen.queryByText("Exportar todos")).toBeNull();
 
     await fireEvent.press(screen.getByLabelText("Exportar 2 tipos selecionados em um arquivo ZIP"));
     expect(mockShareCsvBundle).toHaveBeenCalledTimes(1);
@@ -136,14 +145,98 @@ describe("aba Conta reorganizada", () => {
     ]);
   });
 
+  it("cabeçalho da lista seleciona e desseleciona todos os arquivos", async () => {
+    await render(<AccountScreen />);
+    await fireEvent.press(
+      screen.getByLabelText("Exportar dados da loja. Toque para exibir as opções."),
+    );
+    expect(screen.getByText("Arquivo")).toBeTruthy();
+    expect(screen.getByText("Baixar")).toBeTruthy();
+    expect(screen.getByText(/Nenhum selecionado/)).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Selecionar todos os arquivos"));
+    expect(screen.getByText("4 tipos selecionados para o ZIP.")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Desselecionar todos os arquivos"));
+    expect(screen.getByText(/Nenhum selecionado/)).toBeTruthy();
+    // Sem seleção, o botão único fica desabilitado.
+    expect(
+      screen.getByLabelText("Exportar 0 tipos selecionados em um arquivo ZIP").props
+        .accessibilityState.disabled,
+    ).toBe(true);
+
+    await fireEvent.press(screen.getByLabelText("Selecionar todos os arquivos"));
+    expect(screen.getByText("4 tipos selecionados para o ZIP.")).toBeTruthy();
+
+    // Seleção parcial: o cabeçalho volta a oferecer selecionar todos.
+    await fireEvent.press(screen.getByLabelText("Selecionar clientes para exportar junto"));
+    expect(screen.getByText("3 tipos selecionados para o ZIP.")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Selecionar todos os arquivos"));
+    expect(screen.getByText("4 tipos selecionados para o ZIP.")).toBeTruthy();
+  });
+
+  it("fechar a seção ou sair da aba limpa a seleção e volta fechada", async () => {
+    const listeners: Record<string, (() => void)[]> = { blur: [], focus: [] };
+    const navigation = {
+      addListener: (event: string, callback: () => void) => {
+        listeners[event]?.push(callback);
+        return () => undefined;
+      },
+      navigate: jest.fn(),
+    };
+    await render(
+      <NavigationContext.Provider value={navigation as never}>
+        <AccountScreen navigation={navigation as never} />
+      </NavigationContext.Provider>,
+    );
+    await fireEvent.press(
+      screen.getByLabelText("Exportar dados da loja. Toque para exibir as opções."),
+    );
+    await fireEvent.press(screen.getByLabelText("Selecionar todos os arquivos"));
+    expect(screen.getByText("4 tipos selecionados para o ZIP.")).toBeTruthy();
+
+    // Fechar e reabrir a seção: seleção limpa.
+    await fireEvent.press(
+      screen.getByLabelText("Exportar dados da loja. Toque para ocultar as opções."),
+    );
+    await fireEvent.press(
+      screen.getByLabelText("Exportar dados da loja. Toque para exibir as opções."),
+    );
+    expect(screen.getByText(/Nenhum selecionado/)).toBeTruthy();
+
+    // Selecionar tudo, sair da aba (blur) e voltar (focus): a
+    // seção volta fechada e, ao reabrir, a seleção está limpa.
+    await fireEvent.press(screen.getByLabelText("Selecionar todos os arquivos"));
+    expect(screen.getByText("4 tipos selecionados para o ZIP.")).toBeTruthy();
+    await act(async () => listeners.blur.forEach((callback) => callback()));
+    await act(async () => listeners.focus.forEach((callback) => callback()));
+    expect(screen.queryByText(/tipos selecionados para o ZIP/)).toBeNull();
+    await fireEvent.press(
+      screen.getByLabelText("Exportar dados da loja. Toque para exibir as opções."),
+    );
+    expect(screen.getByText(/Nenhum selecionado/)).toBeTruthy();
+  });
+
   it("exporta todos os tipos num ZIP", async () => {
     await render(<AccountScreen />);
     await fireEvent.press(
       screen.getByLabelText("Exportar dados da loja. Toque para exibir as opções."),
     );
+    await fireEvent.press(screen.getByLabelText("Selecionar todos os arquivos"));
     await fireEvent.press(screen.getByLabelText("Exportar todos os tipos em um arquivo ZIP"));
     expect(mockShareCsvBundle).toHaveBeenCalledTimes(1);
     expect(mockShareCsvBundle.mock.calls[0][1]).toHaveLength(4);
+  });
+
+  it("rever o tour sai da Conta e começa pelo Início", async () => {
+    const navigate = jest.fn();
+    const navigation = { addListener: () => () => undefined, navigate };
+    await render(<AccountScreen navigation={navigation} />);
+    expect(screen.getByText("Dicas de cada tela.")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Rever o tour das telas"));
+
+    expect(navigate).toHaveBeenCalledWith("Início");
+    expect(screen.queryByText("Mais de uma loja")).toBeNull();
   });
 
   it("catálogo vem recolhido e expande pelo título", async () => {

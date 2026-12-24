@@ -16,6 +16,7 @@ import {
   Title,
   money,
   useCloseOnBlur,
+  useResetOnBlur,
   useListRefreshControl,
   type BlurNavigation,
 } from "../components/UI";
@@ -91,6 +92,8 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
     reset();
     setDetailCustomerId(undefined);
   });
+  // Busca volta ao padrão ao trocar de aba.
+  useResetOnBlur(navigation, () => setQuery(""));
 
   const startNew = () => {
     reset();

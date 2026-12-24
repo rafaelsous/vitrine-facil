@@ -16,6 +16,7 @@ import {
   Screen,
   Title,
   useCloseOnBlur,
+  useResetOnBlur,
   useListRefreshControl,
   type BlurNavigation,
   formatMoneyInput,
@@ -312,6 +313,8 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
 
   // Trocar de aba fecha o formulário: ao voltar, aparece a lista.
   useCloseOnBlur(navigation, reset);
+  // Filtros de período e tipo voltam ao padrão ao trocar de aba.
+  useResetOnBlur(navigation, clearFilters);
 
   const startNew = (nextType: "income" | "expense") => {
     reset();

@@ -35,6 +35,16 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
   `src/components/ListScreen.tsx`; o par de botões, em
   `src/components/Button.tsx` (`ActionButtonPair`); e a seção
   recolhível pelo título, em `src/components/CollapsibleSection.tsx`.
+  Seção recolhível deixada aberta também não sobrevive à troca de
+  aba: ao sair da tela ela fecha e, ao voltar, aparece fechada no
+  padrão — vale para exportar, catálogo, filtros do Financeiro e
+  qualquer seção futura, sem cada tela precisar lembrar disso. O
+  mesmo vale para busca e filtros: ao trocar de aba, a busca de
+  Produtos, Vendas e Clientes limpa, o filtro de estoque volta para
+  "Todos" e os filtros de período/tipo do Financeiro zeram, para a
+  tela reabrir mostrando tudo, sem filtro esquecido escondendo
+  itens. Seletores em modal (cliente da venda, produtos da venda)
+  já reabrem limpos a cada abertura.
 
 * **Conta e lojas**: cadastro e login com e-mail e senha, recuperação de
   senha, múltiplas lojas vinculadas ao mesmo usuário, logo da loja
@@ -205,10 +215,15 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
   clientes, vendas (uma linha por item) e financeiro** — produtos vão uma linha por variação, com a coluna do código de barras da loja ativa
   em CSV, pela folha de compartilhamento do sistema (WhatsApp,
   e-mail, Drive etc.). O botão de baixar de cada linha exporta um
-  tipo só; tocar nos tipos seleciona vários e **Exportar
-  selecionados** (ou **Exportar todos**) baixa os CSVs juntos num
+  tipo só; tocar nos tipos seleciona vários — o cabeçalho da lista
+  (colunas **Arquivo** e **Baixar**) seleciona ou desseleciona todos
+  de uma vez — e um botão só baixa os CSVs juntos num
+  (**Exportar todos** com tudo selecionado, **Exportar
+  selecionados** na seleção parcial; sem seleção, desabilitado)
   arquivo ZIP montado no aparelho, sem biblioteca nativa e sem
-  rede — funciona offline e no Expo Go. Cada arquivo abre com um
+  rede. A seleção começa vazia e é limpa ao fechar a seção ou sair
+  da aba Conta — escolha antiga não fica carregada na próxima vez. Funciona offline e no Expo Go. Cada
+  arquivo abre com um
   **resumo no topo** — título com o nome da loja, data da exportação e
   os totais do tipo (produtos: total investido em mercadorias e valor
   potencial de venda; clientes: total comprado e a receber; vendas:
@@ -241,8 +256,23 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
   usuário (`vitrine-facil-tour-v1-<userId>`, sem migration); trocar
   de aparelho reapresenta uma vez. Nunca aparece sobre formulário,
   modal, teclado ou carregamento, e funciona offline. Revisitar em
-  Conta → Ajuda → "Rever o tour das telas". Componente próprio
-  (`TourOverlay`), sem biblioteca de tour.
+  Conta → Ajuda → "Rever o tour das telas": começa no Início e
+  segue sozinho a ordem das abas (Produtos, Vendas, Clientes,
+  Financeiro e Conta) ao concluir ou pular cada tela. Para validar
+  como usuário novo sem apagar dados, usar uma conta fictícia nova
+  (sair da atual só sem pendências de sincronização, criar a conta
+  de teste e visitar as abas na ordem); a conta real continua
+  intacta ao voltar. Componente próprio
+  (`TourOverlay`), sem biblioteca de tour. Armadilhas já pagas: no
+  Android, `measureInWindow` devolve o `y` sem a barra de status e
+  o Modal translúcido ocupa a tela inteira — sem somar a barra, o
+  anel de destaque nasce deslocado para cima; e concluir/pular
+  grava a marca de forma assíncrona, então a decisão de mostrar
+  precisa de trava na sessão e reverificação, senão o tour reabre
+  uma segunda vez logo depois do Entendi/Pular; e a Home rola ao
+  topo antes de o tour abrir (preparação + remedição após a
+  rolagem), com anel só para alvo inteiro visível — tela rolada
+  cortava o anel sobre o card de saldo.
 * **Local-first transparente (Fase 3b estendida)**: toda criação e
   edição salva **primeiro no aparelho** e sincroniza em segundo plano
   imediatamente — mesmo online, a tela não espera a ida e volta ao

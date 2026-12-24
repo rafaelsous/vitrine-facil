@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
+import { NavigationContext } from "@react-navigation/native";
 import { ChevronDown, ChevronUp } from "lucide-react-native";
 
 import { getThemeColors } from "../theme";
@@ -12,6 +13,14 @@ import { useApp } from "../store/AppStore";
  * ela. O resumo ao lado do título mantém o estado visível mesmo
  * recolhida (ex.: filtro ativo), para nada ficar escondido em
  * silêncio. Ação primária e tema nunca moram aqui dentro.
+ *
+ * Regra geral (2026-12-24): seção deixada aberta não sobrevive à
+ * troca de tela. Ao perder o foco da aba ela fecha — exportar,
+ * catálogo, filtros do Financeiro e qualquer seção futura — e ao
+ * voltar aparece fechada, no padrão. Modal filho (calendário,
+ * compartilhamento) não tira o foco da aba, então não fecha a
+ * seção no meio do uso. Sem contexto de navegação (testes/preview),
+ * só abre e fecha pelo título.
  */
 export function CollapsibleSection({
   title,
@@ -20,6 +29,7 @@ export function CollapsibleSection({
   compact = false,
   highlighted = false,
   icon,
+  onOpenChange,
   children,
 }: Readonly<{
   title: string;
@@ -37,11 +47,55 @@ export function CollapsibleSection({
   highlighted?: boolean;
   /** Ícone exibido antes do título, dentro de círculo da marca. */
   icon?: ReactNode;
+  /** Avisa abertura/fechamento (ex.: resetar seleção ao fechar). */
+  onOpenChange?: (open: boolean) => void;
   children: ReactNode;
 }>) {
   const { isDark } = useApp();
   const colors = getThemeColors(isDark);
+  const navigation = useContext(NavigationContext);
   const [open, setOpen] = useState(defaultOpen);
+  const openRef = useRef(open);
+  const onOpenChangeRef = useRef(onOpenChange);
+  const leftScreenRef = useRef(false);
+
+  useEffect(() => {
+    onOpenChangeRef.current = onOpenChange;
+  }, [onOpenChange]);
+
+  const changeOpen = (next: boolean) => {
+    if (openRef.current === next) return;
+    openRef.current = next;
+    setOpen(next);
+    onOpenChangeRef.current?.(next);
+  };
+
+  // Fecha ao sair da tela e garante fechada ao voltar. O foco
+  // inicial não fecha um defaultOpen: só o retorno depois de um
+  // blur conta como "saiu e voltou".
+  useEffect(() => {
+    if (!navigation) return undefined;
+    const closeAfterLeaving = () => {
+      if (!openRef.current) return;
+      openRef.current = false;
+      setOpen(false);
+      onOpenChangeRef.current?.(false);
+    };
+    const offBlur = navigation.addListener("blur", () => {
+      leftScreenRef.current = true;
+      closeAfterLeaving();
+    });
+    const offFocus = navigation.addListener("focus", () => {
+      if (!leftScreenRef.current) return;
+      leftScreenRef.current = false;
+      closeAfterLeaving();
+    });
+    return () => {
+      offBlur();
+      offFocus();
+    };
+  }, [navigation]);
+
   const Chevron = open ? ChevronUp : ChevronDown;
   return (
     <View
@@ -56,7 +110,7 @@ export function CollapsibleSection({
         accessibilityRole="button"
         accessibilityLabel={`${title}. ${open ? "Toque para ocultar as opções." : "Toque para exibir as opções."}`}
         accessibilityState={{ expanded: open }}
-        onPress={() => setOpen((current) => !current)}
+        onPress={() => changeOpen(!openRef.current)}
         android_ripple={{ color: colors.selectedSurface }}
         className={`${compact ? "min-h-[48px] py-1" : "min-h-[52px] py-2"} flex-row items-center gap-2`}
       >

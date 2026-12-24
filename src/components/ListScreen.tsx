@@ -23,6 +23,9 @@ import { notifyError } from "../lib/toast";
  *   rolar; no fim da lista só resta o botão "Carregar mais".
  * - Formulário aberto não sobrevive à troca de aba: ao perder o foco,
  *   a tela fecha o formulário (useCloseOnBlur) e volta para a lista.
+ * - Busca e filtros também não sobrevivem à troca de aba: ao perder
+ *   o foco, voltam ao padrão limpo (useResetOnBlur), para a tela
+ *   reabrir mostrando tudo, sem filtro esquecido escondendo itens.
  */
 
 /** Navegação mínima para ouvir a perda de foco da aba. */
@@ -31,21 +34,34 @@ export type BlurNavigation = {
 };
 
 /**
+ * Reseta estado do momento (busca, filtros, seleções) quando a tela
+ * perde o foco (troca de aba): ao voltar, tudo está no padrão limpo.
+ * Modal filho não tira o foco da aba, então abrir/fechar modal dentro
+ * da mesma tela não reseta nada. Sem navigation (testes), não faz nada.
+ * Formulário em edição não entra aqui: quem fecha formulário é o
+ * useCloseOnBlur, na regra que já existia.
+ */
+
+/**
  * Fecha o formulário quando a tela perde o foco (troca de aba): ao
  * voltar, a tela aparece na lista, sem formulário aberto pela metade.
  * Modal filho (detalhe, calendário, seletor) não tira o foco da aba,
  * então abrir/fechar modal dentro da mesma tela não fecha o
  * formulário. Sem navigation (testes), não faz nada.
  */
-export function useCloseOnBlur(navigation: BlurNavigation | undefined, close: () => void) {
-  const closeRef = useRef(close);
+export function useResetOnBlur(navigation: BlurNavigation | undefined, reset: () => void) {
+  const resetRef = useRef(reset);
   useEffect(() => {
-    closeRef.current = close;
+    resetRef.current = reset;
   });
   useEffect(() => {
     if (!navigation) return undefined;
-    return navigation.addListener("blur", () => closeRef.current());
+    return navigation.addListener("blur", () => resetRef.current());
   }, [navigation]);
+}
+
+export function useCloseOnBlur(navigation: BlurNavigation | undefined, close: () => void) {
+  useResetOnBlur(navigation, close);
 }
 
 /** Contagem da paginação no cabeçalho fixo: "Exibindo 20 de 137 produtos". */

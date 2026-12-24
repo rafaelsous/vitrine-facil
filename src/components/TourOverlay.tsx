@@ -18,7 +18,9 @@ import {
   findNodeHandle,
   Keyboard,
   Modal,
+  Platform,
   Pressable,
+  StatusBar,
   Text,
   View,
   type ViewStyle,
@@ -26,12 +28,16 @@ import {
 
 import {
   TOUR_STEPS,
+  TOUR_TAB_NAMES,
   allTourScreensSeen,
+  loadTourReplayScreen,
   loadTourState,
   markTourScreen,
-  resetTour,
+  nextTourScreen,
   saveTourState,
+  setTourReplayScreen,
   skipAllTourScreens,
+  startTourReplay,
   type TourScreen,
 } from "../lib/tour";
 import { useApp } from "../store/AppStore";
@@ -40,9 +46,39 @@ import { ActionButtonPair } from "./Button";
 
 export type TourNavigation = {
   addListener: (event: "focus" | "blur", callback: () => void) => () => void;
+  navigate?: (tabName: string) => void;
 };
 
 type TargetRect = { x: number; y: number; width: number; height: number };
+
+/**
+ * Converte a medição para a coordenada do overlay. No Android,
+ * `measureInWindow` devolve `y` sem a altura da barra de status,
+ * mas o Modal do tour é `statusBarTranslucent` e ocupa a tela
+ * inteira, barra incluída: sem somar a barra, o anel nasce
+ * deslocado para cima exatamente essa altura (visto em aparelho
+ * em todas as telas). No iOS a medição já é na tela inteira.
+ */
+export function tourHighlightRect(
+  rect: TargetRect,
+  platformOS: string,
+  statusBarHeight: number | null | undefined,
+): TargetRect {
+  if (platformOS !== "android") return rect;
+  return { ...rect, y: rect.y + (statusBarHeight ?? 0) };
+}
+
+/**
+ * Anel só com o alvo inteiro na tela. Alvo parcialmente fora
+ * (Home rolada com o card de saldo cortado no topo, print de
+ * 2026-12-24) vira cartão central, nunca anel cortado apontando
+ * para um pedaço de elemento.
+ */
+export function isTourTargetFullyVisible(rect: TargetRect, windowHeight: number): boolean {
+  return rect.width > 0 && rect.height > 0 && rect.y >= 0 && rect.y + rect.height <= windowHeight;
+}
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 type TargetNode = {
   measureInWindow: (
     callback: (x: number, y: number, width: number, height: number) => void,
@@ -54,7 +90,10 @@ export type ScreenTour = {
   element: ReactNode;
   /** Ref callback para registrar o alvo de um passo (índice). */
   targetRef: (step: number) => (node: TargetNode | null) => void;
-  /** Rever agora (Conta → Ajuda): limpa as marcas e começa. */
+  /**
+   * Rever agora (Conta → Ajuda): limpa as marcas, vai para o Início
+   * e segue a ordem das abas até a Conta.
+   */
   restart: () => Promise<void>;
 };
 
@@ -79,7 +118,15 @@ export function TourTarget({
 
 export function useScreenTour(
   screen: TourScreen,
-  options: Readonly<{ navigation?: TourNavigation; blocked?: boolean }>,
+  options: Readonly<{
+    navigation?: TourNavigation;
+    blocked?: boolean;
+    /**
+     * Preparação antes de abrir (ex.: Home rola ao topo). O tour
+     * espera a rolagem/layout assentar antes de medir o alvo.
+     */
+    onBeforeShow?: () => void;
+  }>,
 ): ScreenTour {
   const { currentUser, isDark } = useApp();
   const userId = currentUser?.id;
@@ -91,7 +138,21 @@ export function useScreenTour(
   const [measured, setMeasured] = useState<{ step: number; rect: TargetRect } | null>(null);
   const rect = measured && measured.step === step ? measured.rect : null;
   const targetsRef = useRef<Record<number, TargetNode | null>>({});
+  // Fechou nesta sessão (Entendi/Pular/Pular tudo): a decisão de
+  // mostrar não pode reabrir enquanto a marca ainda está gravando
+  // no AsyncStorage — era a causa de o tour abrir uma segunda vez
+  // logo depois de concluir ou pular. A revisão guiada é a única
+  // exceção: ela volta à tela de propósito, com o marcador nela.
+  const dismissedRef = useRef(false);
+  const onBeforeShowRef = useRef(options.onBeforeShow);
+  useEffect(() => {
+    onBeforeShowRef.current = options.onBeforeShow;
+  }, [options.onBeforeShow]);
   const steps = TOUR_STEPS[screen];
+
+  useEffect(() => {
+    dismissedRef.current = false;
+  }, [userId]);
 
   useEffect(() => {
     const navigation = options.navigation;
@@ -121,48 +182,97 @@ export function useScreenTour(
   useEffect(() => {
     if (!userId || !focused || blocked || keyboardVisible || step !== null) return undefined;
     let active = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    void loadTourState(userId).then((state) => {
-      if (!active) return;
+    const decide = async () => {
+      const [state, replayScreen] = await Promise.all([
+        loadTourState(userId),
+        loadTourReplayScreen(userId),
+      ]);
+      if (!active) return false;
       if (state === null) {
         // Sem registro = conta anterior ao tour (ou outro aparelho):
         // marca tudo como visto em silêncio, sem interromper.
         void saveTourState(userId, allTourScreensSeen());
-        return;
+        return false;
       }
-      if (state[screen]) return;
-      timer = setTimeout(() => {
-        if (active) setStep(0);
-      }, 600);
-    });
+      if (state[screen]) return false;
+      // Já fechou nesta sessão e não é a revisão guiada voltando
+      // a esta tela: não reabre.
+      if (dismissedRef.current && replayScreen !== screen) return false;
+      return true;
+    };
+    const run = async () => {
+      if (!(await decide())) return;
+      await wait(600);
+      // Reverifica ao disparar: concluir/pular grava a marca de
+      // forma assíncrona, e a primeira leitura pode ter sido
+      // feita antes de a gravação terminar.
+      if (!active || !(await decide())) return;
+      // Preparação (Home rola ao topo) antes de abrir: medir
+      // com a tela ainda rolada cortava o anel no topo.
+      const prepare = onBeforeShowRef.current;
+      if (prepare) {
+        prepare();
+        await wait(450);
+        if (!active || !(await decide())) return;
+      }
+      if (active) setStep(0);
+    };
+    void run();
     return () => {
       active = false;
-      if (timer) clearTimeout(timer);
     };
   }, [userId, focused, blocked, keyboardVisible, step, screen, focusCount]);
 
-  // Mede o alvo do passo ao exibir; fora da tela vira cartão central.
+  // Mede o alvo ao exibir e remede após rolagem/layout assentar
+  // (Home rolando ao topo, logo carregando). Alvo parcialmente
+  // fora da tela não ganha anel cortado: cartão central até a
+  // remedição confirmar o elemento inteiro visível.
   useEffect(() => {
-    if (step === null) return;
-    const node = targetsRef.current[step];
-    if (!node) return;
-    node.measureInWindow((x, y, width, height) => {
-      const windowHeight = Dimensions.get("window").height;
-      if (width > 0 && height > 0 && y + height > 0 && y < windowHeight) {
-        setMeasured({ step, rect: { x, y, width, height } });
-      }
-    });
+    if (step === null) return undefined;
+    let active = true;
+    const measure = () => {
+      const node = targetsRef.current[step];
+      if (!node) return;
+      node.measureInWindow((x, y, width, height) => {
+        if (!active) return;
+        const windowHeight = Dimensions.get("window").height;
+        const rect = tourHighlightRect(
+          { x, y, width, height },
+          Platform.OS,
+          StatusBar.currentHeight,
+        );
+        setMeasured(isTourTargetFullyVisible(rect, windowHeight) ? { step, rect } : null);
+      });
+    };
+    measure();
+    const timers = [250, 550].map((delay) => setTimeout(measure, delay));
+    return () => {
+      active = false;
+      timers.forEach(clearTimeout);
+    };
   }, [step]);
 
   const close = useCallback(
     (mark: "vista" | "pulada" | "tudo") => {
+      dismissedRef.current = true;
       setStep(null);
       setMeasured(null);
       if (!userId) return;
-      if (mark === "tudo") void skipAllTourScreens(userId);
-      else void markTourScreen(userId, screen, mark);
+      if (mark === "tudo") {
+        void skipAllTourScreens(userId);
+        return;
+      }
+      void (async () => {
+        await markTourScreen(userId, screen, mark);
+        // Revisão guiada: concluir/pular uma tela abre a próxima na
+        // ordem das abas. Conta nova explorando não navega sozinha.
+        if ((await loadTourReplayScreen(userId)) !== screen) return;
+        const nextScreen = nextTourScreen(screen);
+        await setTourReplayScreen(userId, nextScreen);
+        if (nextScreen) options.navigation?.navigate?.(TOUR_TAB_NAMES[nextScreen]);
+      })();
     },
-    [userId, screen],
+    [userId, screen, options.navigation],
   );
 
   const next = useCallback(() => {
@@ -173,9 +283,19 @@ export function useScreenTour(
 
   const restart = useCallback(async () => {
     if (!userId) return;
-    await resetTour(userId);
-    setStep(0);
-  }, [userId]);
+    dismissedRef.current = false;
+    await startTourReplay(userId);
+    // Começa sempre pelo Início: abrir sobre a Conta, onde fica o
+    // botão de rever, não faz sentido para quem quer rever tudo.
+    if (screen === "inicio") {
+      const prepare = onBeforeShowRef.current;
+      if (prepare) {
+        prepare();
+        await wait(450);
+      }
+      setStep(0);
+    } else options.navigation?.navigate?.(TOUR_TAB_NAMES.inicio);
+  }, [userId, screen, options.navigation]);
 
   const targetRef = useCallback(
     (index: number) => (node: TargetNode | null) => {

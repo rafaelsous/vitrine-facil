@@ -144,20 +144,23 @@ describe("Produtos — cabeçalho fixo, lista rolando, ação inferior", () => {
     expect(screen.getByLabelText("Novo produto")).toBeTruthy();
   });
 
-  it("trocar de aba fecha o formulário aberto (blur)", async () => {
-    let blur: (() => void) | undefined;
+  it("trocar de aba fecha o formulário e reseta busca e filtro (blur)", async () => {
+    const blurCallbacks: (() => void)[] = [];
     const navigation = {
-      addListener: (_event: "blur" | "focus", callback: () => void) => {
-        blur = callback;
+      addListener: (event: "blur" | "focus", callback: () => void) => {
+        if (event === "blur") blurCallbacks.push(callback);
         return () => undefined;
       },
     };
     await render(<ProductsScreen navigation={navigation} />);
+    await fireEvent.changeText(screen.getByLabelText("Buscar produtos"), "vestido");
+    await fireEvent.press(screen.getByText("Esgotados (1)"));
     await fireEvent.press(screen.getByLabelText("Novo produto"));
     expect(screen.getByLabelText("Salvar produto")).toBeTruthy();
-    await act(async () => blur?.());
+    await act(async () => blurCallbacks.forEach((callback) => callback()));
     expect(screen.queryByLabelText("Salvar produto")).toBeNull();
-    expect(screen.getByLabelText("Buscar produtos")).toBeTruthy();
+    expect(screen.getByLabelText("Buscar produtos").props.value).toBe("");
+    expect(screen.getByText(/Exibindo 20 de 25 produtos/)).toBeTruthy();
     expect(screen.getByLabelText("Novo produto")).toBeTruthy();
   });
 });
