@@ -18,6 +18,7 @@ import { RootTabParamList } from "../../App";
 import { Button, Card, Screen, money, offlineReason } from "../components/UI";
 import { HomeSkeleton } from "../components/ScreenSkeletons";
 import { CachedImage } from "../components/CachedImage";
+import { TourTarget, useScreenTour } from "../components/TourOverlay";
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
@@ -44,6 +45,10 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
     refreshCurrentStore,
   } = useApp();
   const colors = getThemeColors(isDark);
+  const tour = useScreenTour("inicio", {
+    navigation,
+    blocked: !isStoreDataReady || Boolean(storeDataError),
+  });
   const [failedLogoPath, setFailedLogoPath] = useState<string>();
   const [valuesHidden, setValuesHidden] = useState(false);
 
@@ -144,11 +149,13 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
             {currentStore?.name ?? "Minha loja"}
           </Text>
         </View>
-        <ValuesVisibilityToggle
-          hidden={valuesHidden}
-          isDark={isDark}
-          onPress={toggleValuesHidden}
-        />
+        <TourTarget tour={tour} step={1}>
+          <ValuesVisibilityToggle
+            hidden={valuesHidden}
+            isDark={isDark}
+            onPress={toggleValuesHidden}
+          />
+        </TourTarget>
       </View>
 
       {storeDataError ? (
@@ -174,67 +181,73 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
         </Card>
       ) : null}
       <View>
-        <Card tone="primary" className="mb-5">
-          <Text className="text-base font-medium text-violet-100">Saldo do mês</Text>
-          <Text
-            accessibilityLabel={`Saldo do mês: ${valuesHidden ? "valor oculto" : money(monthSummary.balance)}`}
-            className="mt-2 text-3xl font-bold text-white"
-          >
-            {displayMoney(monthSummary.balance)}
-          </Text>
-          <Text className="mt-2 text-base leading-6 text-violet-100">
-            Entradas {displayMoney(monthSummary.income)} · Saídas{" "}
-            {displayMoney(monthSummary.expenses)}
-          </Text>
-          <Text className="mt-1 text-base text-violet-100">
-            {monthSummary.salesCount}{" "}
-            {monthSummary.salesCount === 1 ? "venda registrada" : "vendas registradas"} neste mês
-          </Text>
-        </Card>
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={receivablesLabel}
-          android_ripple={{ color: colors.selectedSurface }}
-          onPress={() => navigation.navigate("Vendas")}
-          style={{ borderRadius: 16 }}
-        >
-          <Card className="mb-5">
-            <View className="flex-row items-center justify-between gap-3">
-              <View className="flex-row items-center gap-2">
-                <HandCoins color={colors.primaryText} size={22} />
-                <Text className="text-base font-semibold" style={{ color: colors.text }}>
-                  Total a receber
-                </Text>
-              </View>
-              <ChevronRight color={colors.muted} size={22} />
-            </View>
-            <Text className="mt-2 text-3xl font-bold" style={{ color: colors.primaryText }}>
-              {displayMoney(receivables.total)}
+        <TourTarget tour={tour} step={0}>
+          <Card tone="primary" className="mb-5">
+            <Text className="text-base font-medium text-violet-100">Saldo do mês</Text>
+            <Text
+              accessibilityLabel={`Saldo do mês: ${valuesHidden ? "valor oculto" : money(monthSummary.balance)}`}
+              className="mt-2 text-3xl font-bold text-white"
+            >
+              {displayMoney(monthSummary.balance)}
             </Text>
-            <Text className="mt-1 text-base" style={{ color: colors.muted }}>
-              {openLabel}
+            <Text className="mt-2 text-base leading-6 text-violet-100">
+              Entradas {displayMoney(monthSummary.income)} · Saídas{" "}
+              {displayMoney(monthSummary.expenses)}
             </Text>
-            {receivables.overdueCount > 0 ? (
-              <View className="mt-2 flex-row items-center gap-2">
-                <TriangleAlert color={colors.danger} size={18} />
-                <Text className="text-base font-semibold" style={{ color: colors.danger }}>
-                  {receivables.overdueCount}{" "}
-                  {receivables.overdueCount === 1 ? "vencida" : "vencidas"} ·{" "}
-                  {displayMoney(receivables.overdueTotal)}
-                </Text>
-              </View>
-            ) : null}
+            <Text className="mt-1 text-base text-violet-100">
+              {monthSummary.salesCount}{" "}
+              {monthSummary.salesCount === 1 ? "venda registrada" : "vendas registradas"} neste mês
+            </Text>
           </Card>
-        </Pressable>
+        </TourTarget>
 
-        <InventoryCard
-          inventory={inventory}
-          accessibilityLabel={inventoryLabel}
-          valuesHidden={valuesHidden}
-          isDark={isDark}
-          onPress={() => navigation.navigate("Produtos")}
-        />
+        <TourTarget tour={tour} step={2}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={receivablesLabel}
+            android_ripple={{ color: colors.selectedSurface }}
+            onPress={() => navigation.navigate("Vendas")}
+            style={{ borderRadius: 16 }}
+          >
+            <Card className="mb-5">
+              <View className="flex-row items-center justify-between gap-3">
+                <View className="flex-row items-center gap-2">
+                  <HandCoins color={colors.primaryText} size={22} />
+                  <Text className="text-base font-semibold" style={{ color: colors.text }}>
+                    Total a receber
+                  </Text>
+                </View>
+                <ChevronRight color={colors.muted} size={22} />
+              </View>
+              <Text className="mt-2 text-3xl font-bold" style={{ color: colors.primaryText }}>
+                {displayMoney(receivables.total)}
+              </Text>
+              <Text className="mt-1 text-base" style={{ color: colors.muted }}>
+                {openLabel}
+              </Text>
+              {receivables.overdueCount > 0 ? (
+                <View className="mt-2 flex-row items-center gap-2">
+                  <TriangleAlert color={colors.danger} size={18} />
+                  <Text className="text-base font-semibold" style={{ color: colors.danger }}>
+                    {receivables.overdueCount}{" "}
+                    {receivables.overdueCount === 1 ? "vencida" : "vencidas"} ·{" "}
+                    {displayMoney(receivables.overdueTotal)}
+                  </Text>
+                </View>
+              ) : null}
+            </Card>
+          </Pressable>
+        </TourTarget>
+
+        <TourTarget tour={tour} step={3}>
+          <InventoryCard
+            inventory={inventory}
+            accessibilityLabel={inventoryLabel}
+            valuesHidden={valuesHidden}
+            isDark={isDark}
+            onPress={() => navigation.navigate("Produtos")}
+          />
+        </TourTarget>
 
         <View className="mb-5 flex-row gap-3">
           <Card className="flex-1">
@@ -286,6 +299,7 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
           />
         </View>
       </View>
+      {tour.element}
     </Screen>
   );
 }

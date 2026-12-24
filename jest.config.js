@@ -30,6 +30,7 @@ module.exports = {
     "src/components/ToggleRow.tsx",
     "src/components/SyncStatus.tsx",
     "src/components/CachedImage.tsx",
+    "src/components/TourOverlay.tsx",
     "src/theme.ts",
   ],
 };

@@ -147,7 +147,7 @@ describe("Produtos — cabeçalho fixo, lista rolando, ação inferior", () => {
   it("trocar de aba fecha o formulário aberto (blur)", async () => {
     let blur: (() => void) | undefined;
     const navigation = {
-      addListener: (_event: "blur", callback: () => void) => {
+      addListener: (_event: "blur" | "focus", callback: () => void) => {
         blur = callback;
         return () => undefined;
       },

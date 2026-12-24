@@ -27,7 +27,7 @@ import { notifyError } from "../lib/toast";
 
 /** Navegação mínima para ouvir a perda de foco da aba. */
 export type BlurNavigation = {
-  addListener: (event: "blur", callback: () => void) => () => void;
+  addListener: (event: "blur" | "focus", callback: () => void) => () => void;
 };
 
 /**

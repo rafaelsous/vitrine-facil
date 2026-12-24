@@ -4,6 +4,7 @@ import {
   Check,
   Contrast,
   Download,
+  HelpCircle,
   Moon,
   Package,
   Receipt,
@@ -30,6 +31,7 @@ import {
 } from "../components/UI";
 import { StoreLogoPicker } from "../components/StoreLogoPicker";
 import { CatalogSection } from "../components/CatalogSection";
+import { TourTarget, useScreenTour } from "../components/TourOverlay";
 
 import { useApp } from "../store/AppStore";
 import { errorMessage, notifyError, notifySuccess, notifyWarning } from "../lib/toast";
@@ -154,6 +156,10 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
   const [logoUri, setLogoUri] = useState<string>();
   const [nameError, setNameError] = useState<string>();
   const [exporting, setExporting] = useState<ExportKind | null>(null);
+  const tour = useScreenTour("conta", {
+    navigation,
+    blocked: open || exporting !== null,
+  });
 
   // Um arquivo por tipo: a folha do sistema compartilha um arquivo por
   // vez, e CSV separado abre direto em planilha sem misturar assuntos.
@@ -320,7 +326,9 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
         </Pressable>
       </Card>
 
-      <SectionTitle colors={colors}>Lojas vinculadas</SectionTitle>
+      <TourTarget tour={tour} step={0}>
+        <SectionTitle colors={colors}>Lojas vinculadas</SectionTitle>
+      </TourTarget>
       {open && (
         <Card className="mb-3">
           <Text
@@ -444,7 +452,7 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
       )}
 
       {currentStore ? (
-        <View className="mt-6">
+        <TourTarget tour={tour} step={1} style={{ marginTop: 24 }}>
           <CollapsibleSection title="Catálogo por link" summary={catalogSummary}>
             <CatalogSection
               key={currentStore.id}
@@ -453,11 +461,11 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
               onSave={(settings) => updateCatalogSettings(currentStore.id, settings)}
             />
           </CollapsibleSection>
-        </View>
+        </TourTarget>
       ) : null}
 
       {currentStore ? (
-        <View className="mt-6">
+        <TourTarget tour={tour} step={2} style={{ marginTop: 24 }}>
           <CollapsibleSection title="Exportar dados da loja" summary="CSV da loja ativa">
             <Card>
               <Text className="text-base" style={{ color: colors.muted }}>
@@ -482,8 +490,37 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
               </View>
             </Card>
           </CollapsibleSection>
-        </View>
+        </TourTarget>
       ) : null}
+
+      <TourTarget tour={tour} step={3}>
+        <SectionTitle colors={colors}>Ajuda</SectionTitle>
+        <Card>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Rever o tour das telas"
+            accessibilityHint="Mostra de novo as dicas de cada tela, começando por esta"
+            onPress={() => void tour.restart()}
+            android_ripple={{ color: colors.selectedSurface }}
+            className="min-h-[64px] flex-row items-center gap-3"
+          >
+            <View
+              className="h-11 w-11 items-center justify-center rounded-full"
+              style={{ backgroundColor: colors.selectedSurface }}
+            >
+              <HelpCircle color={colors.primaryText} size={22} />
+            </View>
+            <View className="flex-1">
+              <Text className="text-base font-semibold" style={{ color: colors.text }}>
+                Rever o tour das telas
+              </Text>
+              <Text className="mt-0.5 text-sm" style={{ color: colors.muted }}>
+                Toque nas abas abaixo para rever as dicas de cada tela.
+              </Text>
+            </View>
+          </Pressable>
+        </Card>
+      </TourTarget>
 
       <View className="mb-2 mt-8">
         <Button
@@ -494,6 +531,7 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
           disabledReason={offlineReason(offline)}
         />
       </View>
+      {tour.element}
     </Screen>
   );
 }

@@ -23,6 +23,7 @@ import {
   type CatalogStockDisplay,
 } from "../lib/catalog";
 import { createRequestId } from "../lib/id";
+import { initializeTourForNewAccount } from "../lib/tour";
 import { sortVariantsBySize } from "../lib/sizeOrder";
 import type { ThemePreference } from "../lib/themePreference";
 import { uploadStoreLogo } from "../lib/storeLogo";
@@ -2988,12 +2989,15 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             // e-mail ativada no Supabase (usuário criado, aguardando
             // confirmação — identities preenchido) ou e-mail já
             // cadastrado (resposta ofuscada, identities vazio).
-            if (data.user?.identities?.length)
+            if (data.user?.identities?.length) {
+              // Conta nova: tour nasce com as telas não vistas.
+              if (data.user.id) await initializeTourForNewAccount(data.user.id);
               return {
                 ok: true,
                 message:
                   "Conta criada! Enviamos um e-mail de confirmação: confirme e depois toque em 'Já tenho um usuário' para entrar. No primeiro acesso, cadastre sua loja na aba Conta.",
               };
+            }
             return {
               ok: false,
               message:
@@ -3002,6 +3006,9 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
           }
           if (!data.user) return { ok: false, message: "Não foi possível criar o usuário." };
           const userId = data.user.id;
+          // Conta nova: tour nasce com as telas não vistas (conta
+          // existente, sem registro, é marcada vista em silêncio).
+          await initializeTourForNewAccount(userId);
           // Cria loja + vínculo de dono numa única transação no banco.
           const { data: storeId, error: storeError } = await supabase.rpc("create_store", {
             p_name: storeName.trim(),

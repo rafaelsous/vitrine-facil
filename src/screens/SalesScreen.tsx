@@ -20,6 +20,7 @@ import { SalesSkeleton } from "../components/ScreenSkeletons";
 import { SaleDetailModal } from "../components/DetailModals";
 import { SaleFormModal } from "../components/SaleFormModal";
 import { ListPaginationFooter } from "../components/ListPaginationFooter";
+import { TourTarget, useScreenTour } from "../components/TourOverlay";
 import { useIncrementalList } from "../components/useIncrementalList";
 import { confirmAction } from "../lib/confirm";
 import { dismissKeyboard } from "../lib/keyboard";
@@ -124,7 +125,7 @@ export function SalesScreen({
 }: Readonly<{
   navigation?: {
     navigate: (name: string) => void;
-    addListener: (event: "blur", callback: () => void) => () => void;
+    addListener: (event: "blur" | "focus", callback: () => void) => () => void;
   };
 }>) {
   const {
@@ -143,6 +144,10 @@ export function SalesScreen({
   const [editingSale, setEditingSale] = useState<Sale | null>(null);
   // Incrementar volta a lista ao topo (ex.: venda recém-registrada).
   const [listResetSignal, setListResetSignal] = useState(0);
+  const tour = useScreenTour("vendas", {
+    navigation,
+    blocked: !isStoreDataReady || formOpen || Boolean(detailSaleId),
+  });
   const listRef = useRef<FlatList<Sale>>(null);
 
   const productNameOf = (sale: Sale) => {
@@ -257,18 +262,27 @@ export function SalesScreen({
         onEndReached={historyList.loadMore}
         onEndReachedThreshold={0.4}
         keyExtractor={(item) => item.id}
-        renderItem={({ item }) => (
-          <SaleHistoryRow
-            sale={item}
-            productName={productNameOf(item)}
-            customerName={customerNameOf(item)}
-            isDark={isDark}
-            onPress={() => {
-              dismissKeyboard();
-              setDetailSaleId(item.id);
-            }}
-          />
-        )}
+        renderItem={({ item, index }) => {
+          const row = (
+            <SaleHistoryRow
+              sale={item}
+              productName={productNameOf(item)}
+              customerName={customerNameOf(item)}
+              isDark={isDark}
+              onPress={() => {
+                dismissKeyboard();
+                setDetailSaleId(item.id);
+              }}
+            />
+          );
+          return index === 0 ? (
+            <TourTarget tour={tour} step={2}>
+              {row}
+            </TourTarget>
+          ) : (
+            row
+          );
+        }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         nestedScrollEnabled
@@ -310,8 +324,11 @@ export function SalesScreen({
 
       {/* Ação primária fixa inferior, padrão das telas de lista. */}
       <BottomActionBar>
-        <Button label="Registrar nova venda" onPress={openNewSale} />
+        <TourTarget tour={tour} step={0}>
+          <Button label="Registrar nova venda" onPress={openNewSale} />
+        </TourTarget>
       </BottomActionBar>
+      {tour.element}
 
       <SaleDetailModal
         sale={detailSale}

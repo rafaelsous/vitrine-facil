@@ -22,6 +22,7 @@ import {
 import { CustomerDetailModal } from "../components/DetailModals";
 import { ListSkeleton } from "../components/Skeleton";
 import { ListPaginationFooter } from "../components/ListPaginationFooter";
+import { TourTarget, useScreenTour } from "../components/TourOverlay";
 import { useIncrementalList } from "../components/useIncrementalList";
 import { customerStats, filterCustomersByQuery, formatPhoneInput } from "../lib/customers";
 import { confirmAction } from "../lib/confirm";
@@ -60,6 +61,10 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
   const [nameError, setNameError] = useState<string>();
   const [query, setQuery] = useState("");
   const [detailCustomerId, setDetailCustomerId] = useState<string>();
+  const tour = useScreenTour("clientes", {
+    navigation,
+    blocked: !isStoreDataReady || open || Boolean(detailCustomerId),
+  });
 
   const filteredCustomers = useMemo(
     () => filterCustomersByQuery(customers, query),
@@ -158,7 +163,7 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
     );
   }
 
-  const renderCustomer = (customer: Customer) => {
+  const renderCustomer = (customer: Customer, index = -1) => {
     const balance = customerBalance(sales, customer.id);
     // Mesmo selo da lista de vendas: cliente criado offline ou com
     // venda/pagamento aguardando sincronização, sem abrir o detalhe.
@@ -166,7 +171,7 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
       customer.pending === true ||
       sales.some((sale) => sale.customerId === customer.id && saleHasPendingSync(sale));
     const stats = customerStats(sales, products, customer.id);
-    return (
+    const row = (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Ver detalhes de ${customer.name}`}
@@ -227,6 +232,13 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
           </View>
         </Card>
       </Pressable>
+    );
+    return index === 0 ? (
+      <TourTarget tour={tour} step={1}>
+        {row}
+      </TourTarget>
+    ) : (
+      row
     );
   };
 
@@ -336,7 +348,7 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
             style={{ flex: 1 }}
             data={customerList.visibleItems}
             keyExtractor={(item) => item.id}
-            renderItem={({ item }) => renderCustomer(item)}
+            renderItem={({ item, index }) => renderCustomer(item, index)}
             onEndReached={customerList.loadMore}
             onEndReachedThreshold={0.4}
             keyboardShouldPersistTaps="handled"
@@ -375,9 +387,12 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
             secondary={{ label: "Cancelar", onPress: reset }}
           />
         ) : (
-          <Button label="Novo cliente" onPress={startNew} />
+          <TourTarget tour={tour} step={0}>
+            <Button label="Novo cliente" onPress={startNew} />
+          </TourTarget>
         )}
       </BottomActionBar>
+      {tour.element}
 
       <CustomerDetailModal
         customer={customers.find((customer) => customer.id === detailCustomerId) ?? null}

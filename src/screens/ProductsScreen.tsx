@@ -48,6 +48,7 @@ import {
   normalizeBarcode,
 } from "../lib/barcode";
 import { BarcodeScannerModal } from "../components/BarcodeScannerModal";
+import { TourTarget, useScreenTour } from "../components/TourOverlay";
 import {
   isLowStock,
   isOutOfStock,
@@ -237,6 +238,15 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
   const [showVariantCodes, setShowVariantCodes] = useState(false);
   // Leitor aberto para o produto ("product") ou para um tamanho (rótulo).
   const [scannerTarget, setScannerTarget] = useState<string>();
+  const tour = useScreenTour("produtos", {
+    navigation,
+    blocked:
+      !isStoreDataReady ||
+      open ||
+      Boolean(detailProductId) ||
+      variantsOpen ||
+      Boolean(scannerTarget),
+  });
 
   const inventory = useMemo(() => summarizeInventoryValue(products), [products]);
   const lowStockCount = products.filter(isLowStock).length;
@@ -506,7 +516,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
     setVariantsOpen(false);
   };
 
-  const renderProduct = (product: Product) => {
+  const renderProduct = (product: Product, index = -1) => {
     const isNegative = product.stock < 0;
     const isOut = product.stock === 0;
     const isLow = !isNegative && !isOut && product.stock <= product.lowStockAt;
@@ -517,7 +527,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
     const variantSummary = product.variants
       .map((variant) => `${variant.label}: ${variant.stock}`)
       .join(" · ");
-    return (
+    const row = (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Ver detalhes de ${product.name}`}
@@ -576,6 +586,13 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
           </View>
         </Card>
       </Pressable>
+    );
+    return index === 0 ? (
+      <TourTarget tour={tour} step={2}>
+        {row}
+      </TourTarget>
+    ) : (
+      row
     );
   };
 
@@ -795,52 +812,56 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
         </ScrollView>
       ) : (
         <>
-          {products.length > 0 && (
-            <SearchField
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Buscar produto, categoria, cor..."
-              accessibilityLabel="Buscar produtos"
-            />
-          )}
-          {products.length > 0 && (
-            <View className="mb-2 flex-row flex-wrap gap-y-2">
-              <Chip
-                label={`Todos (${products.length})`}
-                selected={stockFilter === "all"}
-                onPress={() => setStockFilter("all")}
+          <TourTarget tour={tour} step={1}>
+            {products.length > 0 && (
+              <SearchField
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Buscar produto, categoria, cor..."
+                accessibilityLabel="Buscar produtos"
               />
-              <Chip
-                label={`Estoque baixo (${lowStockCount})`}
-                selected={stockFilter === "low"}
-                onPress={() => setStockFilter("low")}
-              />
-              <Chip
-                label={`Esgotados (${outOfStockCount})`}
-                selected={stockFilter === "out"}
-                onPress={() => setStockFilter("out")}
-              />
-            </View>
-          )}
+            )}
+            {products.length > 0 && (
+              <View className="mb-2 flex-row flex-wrap gap-y-2">
+                <Chip
+                  label={`Todos (${products.length})`}
+                  selected={stockFilter === "all"}
+                  onPress={() => setStockFilter("all")}
+                />
+                <Chip
+                  label={`Estoque baixo (${lowStockCount})`}
+                  selected={stockFilter === "low"}
+                  onPress={() => setStockFilter("low")}
+                />
+                <Chip
+                  label={`Esgotados (${outOfStockCount})`}
+                  selected={stockFilter === "out"}
+                  onPress={() => setStockFilter("out")}
+                />
+              </View>
+            )}
+          </TourTarget>
           {products.length > 0 && (
-            <View
-              accessible
-              accessibilityLabel={`Investido em mercadorias: ${money(inventory.invested)}. Valor potencial de venda: ${money(inventory.potentialRevenue)}.`}
-              className="mb-2"
-            >
-              <Text className="text-base leading-6" style={{ color: colors.muted }}>
-                Investido em mercadorias:{" "}
-                <Text className="font-bold" style={{ color: colors.primaryText }}>
-                  {money(inventory.invested)}
+            <TourTarget tour={tour} step={3}>
+              <View
+                accessible
+                accessibilityLabel={`Investido em mercadorias: ${money(inventory.invested)}. Valor potencial de venda: ${money(inventory.potentialRevenue)}.`}
+                className="mb-2"
+              >
+                <Text className="text-base leading-6" style={{ color: colors.muted }}>
+                  Investido em mercadorias:{" "}
+                  <Text className="font-bold" style={{ color: colors.primaryText }}>
+                    {money(inventory.invested)}
+                  </Text>
                 </Text>
-              </Text>
-              <Text className="text-base leading-6" style={{ color: colors.muted }}>
-                Potencial de venda:{" "}
-                <Text className="font-bold" style={{ color: colors.primaryText }}>
-                  {money(inventory.potentialRevenue)}
+                <Text className="text-base leading-6" style={{ color: colors.muted }}>
+                  Potencial de venda:{" "}
+                  <Text className="font-bold" style={{ color: colors.primaryText }}>
+                    {money(inventory.potentialRevenue)}
+                  </Text>
                 </Text>
-              </Text>
-            </View>
+              </View>
+            </TourTarget>
           )}
           <ListCountLabel
             visibleCount={productList.visibleCount}
@@ -852,7 +873,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
             style={{ flex: 1 }}
             data={productList.visibleItems}
             keyExtractor={(item) => item.id}
-            renderItem={({ item }) => renderProduct(item)}
+            renderItem={({ item, index }) => renderProduct(item, index)}
             onEndReached={productList.loadMore}
             onEndReachedThreshold={0.4}
             keyboardShouldPersistTaps="handled"
@@ -892,14 +913,17 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
             secondary={{ label: "Cancelar", onPress: reset }}
           />
         ) : (
-          <Button
-            label="Novo produto"
-            onPress={startNew}
-            disabled={offline}
-            disabledReason={offlineReason(offline)}
-          />
+          <TourTarget tour={tour} step={0}>
+            <Button
+              label="Novo produto"
+              onPress={startNew}
+              disabled={offline}
+              disabledReason={offlineReason(offline)}
+            />
+          </TourTarget>
         )}
       </BottomActionBar>
+      {tour.element}
 
       <ProductDetailModal
         product={products.find((item) => item.id === detailProductId)}

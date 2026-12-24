@@ -26,6 +26,7 @@ import {
 import { ListSkeleton, Skeleton } from "../components/Skeleton";
 import { DateField, formatDateBR } from "../components/DateField";
 import { ListPaginationFooter } from "../components/ListPaginationFooter";
+import { TourTarget, useScreenTour } from "../components/TourOverlay";
 import { useIncrementalList } from "../components/useIncrementalList";
 import { filterEntries, summarizeEntries, type EntryType } from "../lib/financeFilter";
 import { confirmAction } from "../lib/confirm";
@@ -253,6 +254,10 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
   const [endDate, setEndDate] = useState<Date | null>(null);
   // Tipos marcados no filtro; vazio = entradas e saídas.
   const [typeFilter, setTypeFilter] = useState<EntryType[]>([]);
+  const tour = useScreenTour("financeiro", {
+    navigation,
+    blocked: !isStoreDataReady || open,
+  });
 
   const monthSummary = useMemo(() => currentMonthSummary(entries), [entries]);
 
@@ -478,57 +483,61 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
         </ScrollView>
       ) : (
         <>
-          <MonthSummaryCard summary={monthSummary} />
+          <TourTarget tour={tour} step={0}>
+            <MonthSummaryCard summary={monthSummary} />
+          </TourTarget>
 
           {entries.length > 0 && (
-            <CollapsibleSection
-              compact
-              highlighted
-              icon={<SlidersHorizontal color="#FFFFFF" size={18} />}
-              title="Filtros"
-              summary={filterSummaryText(hasFilter, periodLabel, typeFilter)}
-            >
-              <View className="pb-3 pt-1">
-                <View className="flex-row gap-3">
-                  <DateField
-                    label="Data inicial"
-                    value={startDate}
-                    onChange={changeStartDate}
-                    maximumDate={endDate ?? undefined}
-                  />
-                  <DateField
-                    label="Data final"
-                    value={endDate}
-                    onChange={changeEndDate}
-                    minimumDate={startDate ?? undefined}
-                  />
-                </View>
-                <View className="mt-3 flex-row flex-wrap items-center gap-y-2">
-                  <Chip
-                    label="Entradas"
-                    selected={typeFilter.includes("income")}
-                    onPress={() => toggleTypeFilter("income")}
-                  />
-                  <Chip
-                    label="Saídas"
-                    selected={typeFilter.includes("expense")}
-                    onPress={() => toggleTypeFilter("expense")}
-                  />
-                  {hasFilter && (
-                    <ActionLink
-                      label="Limpar filtros"
-                      accessibilityLabel="Limpar filtros"
-                      onPress={clearFilters}
+            <TourTarget tour={tour} step={2}>
+              <CollapsibleSection
+                compact
+                highlighted
+                icon={<SlidersHorizontal color="#FFFFFF" size={18} />}
+                title="Filtros"
+                summary={filterSummaryText(hasFilter, periodLabel, typeFilter)}
+              >
+                <View className="pb-3 pt-1">
+                  <View className="flex-row gap-3">
+                    <DateField
+                      label="Data inicial"
+                      value={startDate}
+                      onChange={changeStartDate}
+                      maximumDate={endDate ?? undefined}
                     />
-                  )}
+                    <DateField
+                      label="Data final"
+                      value={endDate}
+                      onChange={changeEndDate}
+                      minimumDate={startDate ?? undefined}
+                    />
+                  </View>
+                  <View className="mt-3 flex-row flex-wrap items-center gap-y-2">
+                    <Chip
+                      label="Entradas"
+                      selected={typeFilter.includes("income")}
+                      onPress={() => toggleTypeFilter("income")}
+                    />
+                    <Chip
+                      label="Saídas"
+                      selected={typeFilter.includes("expense")}
+                      onPress={() => toggleTypeFilter("expense")}
+                    />
+                    {hasFilter && (
+                      <ActionLink
+                        label="Limpar filtros"
+                        accessibilityLabel="Limpar filtros"
+                        onPress={clearFilters}
+                      />
+                    )}
+                  </View>
+                  <Text className="mt-2 text-sm" style={{ color: colors.muted }}>
+                    {typeFilter.length === 0
+                      ? "Nenhum tipo marcado: entradas e saídas, respeitando o período."
+                      : "A lista mostra só o que coincide com período e tipo marcados."}
+                  </Text>
                 </View>
-                <Text className="mt-2 text-sm" style={{ color: colors.muted }}>
-                  {typeFilter.length === 0
-                    ? "Nenhum tipo marcado: entradas e saídas, respeitando o período."
-                    : "A lista mostra só o que coincide com período e tipo marcados."}
-                </Text>
-              </View>
-            </CollapsibleSection>
+              </CollapsibleSection>
+            </TourTarget>
           )}
 
           {offline ? (
@@ -567,14 +576,16 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
               faixa fixa entre a lista e a barra de ação. Soma todos os
               filtrados, não só os exibidos na paginação. */}
           {filteredEntries.length > 0 && (
-            <ResultsSummaryStrip
-              summary={filteredSummary}
-              count={filteredEntries.length}
-              visibleCount={entryList.visibleCount}
-              periodLabel={periodLabel}
-              hasFilter={hasFilter}
-              isDark={isDark}
-            />
+            <TourTarget tour={tour} step={3}>
+              <ResultsSummaryStrip
+                summary={filteredSummary}
+                count={filteredEntries.length}
+                visibleCount={entryList.visibleCount}
+                periodLabel={periodLabel}
+                hasFilter={hasFilter}
+                isDark={isDark}
+              />
+            </TourTarget>
           )}
         </>
       )}
@@ -593,12 +604,15 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
             secondary={{ label: "Cancelar", onPress: reset }}
           />
         ) : (
-          <ActionButtonPair
-            primary={{ label: "+ Despesa", onPress: () => startNew("expense") }}
-            secondary={{ label: "+ Entrada", onPress: () => startNew("income") }}
-          />
+          <TourTarget tour={tour} step={1}>
+            <ActionButtonPair
+              primary={{ label: "+ Despesa", onPress: () => startNew("expense") }}
+              secondary={{ label: "+ Entrada", onPress: () => startNew("income") }}
+            />
+          </TourTarget>
         )}
       </BottomActionBar>
+      {tour.element}
     </Screen>
   );
 }
