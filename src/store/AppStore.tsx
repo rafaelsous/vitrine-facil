@@ -26,6 +26,7 @@ import { createRequestId } from "../lib/id";
 import { sortVariantsBySize } from "../lib/sizeOrder";
 import type { ThemePreference } from "../lib/themePreference";
 import { uploadStoreLogo } from "../lib/storeLogo";
+import { clearImageCache, prefetchCachedImages, removeCachedImage } from "../lib/imageCache";
 import type { ProductPhoto } from "../lib/photos";
 import * as FileSystem from "expo-file-system/legacy";
 import { decode } from "base64-arraybuffer";
@@ -467,6 +468,9 @@ async function syncProductPhotos(
       await supabase.storage
         .from("product-photos")
         .remove(changes.removed.map((photo) => photo.path));
+      await Promise.all(
+        changes.removed.map((photo) => removeCachedImage("product-photos", photo.path)),
+      );
     }
     for (const [index, uri] of changes.newUris.entries()) {
       const path = `${storeId}/${productId}/${createRequestId()}.jpg`;
@@ -927,7 +931,9 @@ function catalogSettingsError(error: unknown): Error {
  * lenta/dados móveis, a tela abre instantaneamente com a última cópia
  * conhecida e atualiza em segundo plano, em vez de esperar todas as
  * consultas. URLs assinadas de fotos NÃO são persistidas (expiram em
- * 1h): só os caminhos; a URL volta no refresh, sem imagem quebrada.
+ * 1h): só os caminhos. A imagem em si fica no cache local do aparelho
+ * (lib/imageCache, chave bucket+caminho), então offline ela abre do
+ * arquivo, sem depender da URL.
  */
 const STORE_CACHE_PREFIX = "vitrine-facil-store-cache:";
 const SESSION_CACHE_KEY = "vitrine-facil-session-cache";
@@ -1037,8 +1043,13 @@ async function writeSessionCache(cache: SessionCache): Promise<void> {
   }
 }
 
-/** Logout: apaga cache de sessão e de todas as lojas deste aparelho. */
+/**
+ * Logout: apaga cache de sessão, de todas as lojas e das imagens
+ * (logo/fotos) deste aparelho — outro usuário não vê imagem da loja
+ * anterior, e o espaço volta.
+ */
 async function clearLocalCaches(): Promise<void> {
+  await clearImageCache();
   try {
     const keys = await AsyncStorage.getAllKeys();
     const cacheKeys = keys.filter(
@@ -1287,6 +1298,17 @@ async function loadStoreData(storeId: string): Promise<StoreData> {
     date: row.date,
     saleId: row.sale_id,
   }));
+  // Pré-carrega TODAS as fotos em segundo plano (não só a capa que a
+  // lista exibe): detalhe offline mostra a galeria inteira.
+  void prefetchCachedImages(
+    products.flatMap((product) =>
+      product.photos.map((photo) => ({
+        bucket: "product-photos",
+        path: photo.path,
+        remoteUrl: photo.url,
+      })),
+    ),
+  );
   return { products, sales, entries, customers };
 }
 
@@ -1353,6 +1375,15 @@ async function loadUser(userId: string): Promise<{ user?: User; stores: Store[] 
       const logoUrl = await signedUrlFor("store-logos", store.logoPath);
       return { ...store, logoUrl };
     }),
+  );
+  void prefetchCachedImages(
+    storesWithUrls
+      .filter((store) => store.logoPath)
+      .map((store) => ({
+        bucket: "store-logos",
+        path: store.logoPath as string,
+        remoteUrl: store.logoUrl,
+      })),
   );
   return { user: profileResponse.data, stores: storesWithUrls };
 }
@@ -2351,6 +2382,9 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             await supabase.storage
               .from("product-photos")
               .remove(photoRows.map((row) => row.storage_path));
+            await Promise.all(
+              photoRows.map((row) => removeCachedImage("product-photos", row.storage_path)),
+            );
           }
           // Cópias públicas do produto também saem; falhar aqui não
           // desfaz a exclusão, vira aviso (bucket ausente sem catálogo
@@ -2409,6 +2443,7 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             // A logo nova já está ativa; falhar ao remover a antiga não
             // deve desfazer a troca (o arquivo órfão pode ser limpo depois).
             await supabase.storage.from("store-logos").remove([existingStore.logo_path]);
+            await removeCachedImage("store-logos", existingStore.logo_path);
           }
           // Catálogo ligado: a cópia pública da logo acompanha a troca.
           let catalogWarning: string | undefined;

@@ -26,7 +26,7 @@ import { useIncrementalList } from "../components/useIncrementalList";
 import { customerStats, filterCustomersByQuery, formatPhoneInput } from "../lib/customers";
 import { confirmAction } from "../lib/confirm";
 import { dismissKeyboard } from "../lib/keyboard";
-import { customerBalance } from "../lib/receivables";
+import { customerBalance, saleHasPendingSync } from "../lib/receivables";
 import { errorMessage, notifyError, notifySuccess } from "../lib/toast";
 import { Customer, useApp } from "../store/AppStore";
 import { getThemeColors } from "../theme";
@@ -160,6 +160,11 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
 
   const renderCustomer = (customer: Customer) => {
     const balance = customerBalance(sales, customer.id);
+    // Mesmo selo da lista de vendas: cliente criado offline ou com
+    // venda/pagamento aguardando sincronização, sem abrir o detalhe.
+    const hasPendingSync =
+      customer.pending === true ||
+      sales.some((sale) => sale.customerId === customer.id && saleHasPendingSync(sale));
     const stats = customerStats(sales, products, customer.id);
     return (
       <Pressable
@@ -194,6 +199,11 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
               <Text className="mt-2 text-sm" style={{ color: colors.muted }}>
                 {statsText(stats)}
               </Text>
+              {hasPendingSync ? (
+                <Text className="mt-1 text-sm font-semibold" style={{ color: colors.warning }}>
+                  Pendente de sincronização
+                </Text>
+              ) : null}
             </View>
             {balance > 0 ? (
               <View className="items-end">

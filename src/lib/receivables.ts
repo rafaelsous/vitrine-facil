@@ -106,3 +106,15 @@ export function customerBalance(sales: ReceivableSale[], customerId: string): nu
     .reduce((sum, sale) => sum + saleBalance(sale), 0);
   return Math.round(total * 100) / 100;
 }
+
+/**
+ * A venda tem algo aguardando sincronização: ela mesma registrada
+ * offline ou algum pagamento a prazo ainda na fila. A lista de
+ * vendas mostra o selo por isto — sem precisar abrir o detalhe.
+ */
+export function saleHasPendingSync(sale: {
+  pending?: boolean;
+  payments: readonly { pending?: boolean }[];
+}): boolean {
+  return sale.pending === true || sale.payments.some((payment) => payment.pending === true);
+}

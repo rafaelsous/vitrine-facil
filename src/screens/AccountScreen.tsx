@@ -343,6 +343,13 @@ export function AccountScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
           />
           <StoreLogoPicker
             uri={logoUri}
+            cachePath={
+              editingStoreId &&
+              logoUri &&
+              logoUri === stores.find((store) => store.id === editingStoreId)?.logoUrl
+                ? (stores.find((store) => store.id === editingStoreId)?.logoPath ?? undefined)
+                : undefined
+            }
             onChange={setLogoUri}
             compact={Boolean(editingStoreId)}
             optional

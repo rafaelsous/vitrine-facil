@@ -225,8 +225,10 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
   na da sincronização; o sucesso avisa que será enviado quando houver
   internet e o detalhe da venda mostra aviso + selo "Pendente de
   sincronização" na linha do histórico de pagamentos enquanto ele
-  estiver na fila (movimentação manual idem: sucesso offline e selo
-  no Financeiro). **Logout com pendências é bloqueado** (sair
+  estiver na fila — e a **lista de Vendas** (e a de Clientes) mostra
+  o mesmo selo na linha, sem precisar abrir o detalhe para saber que
+  há pagamento aguardando (movimentação manual idem: sucesso offline
+  e selo no Financeiro). **Logout com pendências é bloqueado** (sair
   apagaria venda não enviada). Editar/excluir, produto, foto, catálogo
   e configurações continuam exigindo conexão: offline essas ações
   aparecem **desabilitadas com o motivo escrito junto** ("Precisa de
@@ -239,9 +241,24 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
   migration. `expo-sqlite` e `@react-native-community/netinfo` são
   dependências nativas: funcionam no Expo Go e entram no próximo build
   para a Play.
+* **Imagens no aparelho**: logo e fotos de produto ficam em cache
+  local persistente (`documentDirectory/image-cache`, chave
+  bucket+caminho do Storage — caminho é imutável, foto/logo nova tem
+  caminho novo, então a troca invalida sozinha). Após a carga da loja,
+  **todas** as fotos (não só a capa da lista) e a logo são
+  pré-carregadas em segundo plano, poucas por vez; ao exibir também
+  baixa sob demanda. Primeira vez online vem da URL assinada e
+  grava no aparelho; depois a imagem abre do arquivo local, inclusive
+  offline e com a URL assinada expirada — o Supabase só é acionado de
+  novo para foto/logo nova ou arquivo ausente. Foto removida, produto
+  excluído e logo trocada apagam o arquivo local junto; logout apaga
+  o cache inteiro; acima de 150 MB os arquivos mais antigos saem
+  (rede de segurança para órfãs de outro aparelho). Compartilhar no
+  WhatsApp reaproveita a foto já no aparelho, sem rede.
 * **Rede lenta/dados móveis**: o login e a abertura do app não esperam
   baixar todos os dados — o app entra com o cache local da loja
-  (AsyncStorage, sem URLs de foto/logo) e atualiza em segundo plano; as
+  (AsyncStorage, sem URLs de foto/logo — as imagens vêm do cache
+  local acima) e atualiza em segundo plano; as
   consultas de carga rodam em paralelo, só com as colunas necessárias, e
   as recargas automáticas (realtime/volta ao app) são agrupadas. As
   requisições têm timeout (25s; 120s para upload no Storage) com

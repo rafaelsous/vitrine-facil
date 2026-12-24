@@ -32,6 +32,7 @@ import {
   paymentMethodLabel,
   receivableStatus,
   saleBalance,
+  saleHasPendingSync,
 } from "../lib/receivables";
 import { getThemeColors } from "../theme";
 
@@ -88,7 +89,7 @@ function SaleHistoryRow({
             {" · "}
             {customerName ?? "Sem cliente"}
           </Text>
-          {sale.pending ? (
+          {saleHasPendingSync(sale) ? (
             <Text className="mt-1 text-sm font-semibold" style={{ color: colors.warning }}>
               Pendente de sincronização
             </Text>

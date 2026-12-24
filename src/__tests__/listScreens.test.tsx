@@ -183,6 +183,32 @@ describe("Clientes — mesmo padrão", () => {
   });
 });
 
+describe("Vendas — selo de pendência sem abrir o detalhe", () => {
+  it("pagamento a prazo pendente em venda online mostra o selo na lista", async () => {
+    (mockState.sales[0] as { payments: unknown[] }).payments = [
+      { id: "pg1", amount: 40, method: "Pix", paidAt: todayIso, pending: true },
+    ];
+    try {
+      await render(<SalesScreen />);
+      expect(screen.getByText("Pendente de sincronização")).toBeTruthy();
+    } finally {
+      (mockState.sales[0] as { payments: unknown[] }).payments = [];
+    }
+  });
+
+  it("cliente com pagamento pendente mostra o selo na lista de clientes", async () => {
+    (mockState.sales[0] as { payments: unknown[] }).payments = [
+      { id: "pg1", amount: 40, method: "Pix", paidAt: todayIso, pending: true },
+    ];
+    try {
+      await render(<CustomersScreen />);
+      expect(screen.getByText("Pendente de sincronização")).toBeTruthy();
+    } finally {
+      (mockState.sales[0] as { payments: unknown[] }).payments = [];
+    }
+  });
+});
+
 describe("Vendas — busca fixa e Registrar nova venda inferior", () => {
   it("mostra busca no cabeçalho e ação primária inferior", async () => {
     await render(<SalesScreen />);

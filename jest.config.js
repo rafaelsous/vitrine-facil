@@ -28,6 +28,7 @@ module.exports = {
     "src/components/ListScreen.tsx",
     "src/components/ToggleRow.tsx",
     "src/components/SyncStatus.tsx",
+    "src/components/CachedImage.tsx",
     "src/theme.ts",
   ],
 };

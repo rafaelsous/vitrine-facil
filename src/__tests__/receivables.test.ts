@@ -6,6 +6,7 @@ import {
   receivableStatus,
   saleBalance,
   saleEditBlockedReason,
+  saleHasPendingSync,
   summarizeReceivables,
 } from "../lib/receivables";
 import { customerStats, formatPhoneInput } from "../lib/customers";
@@ -134,5 +135,20 @@ describe("edição de venda com pagamentos", () => {
     const reason = saleEditBlockedReason({ payments: [{ id: "p1" }] });
     expect(reason).toContain("pagamentos registrados");
     expect(reason).toContain("exclua a venda e registre novamente");
+  });
+});
+
+describe("selo de pendência na lista de vendas", () => {
+  it("venda registrada offline tem pendência", () => {
+    expect(saleHasPendingSync({ pending: true, payments: [] })).toBe(true);
+  });
+
+  it("pagamento a prazo pendente em venda online tem pendência", () => {
+    expect(saleHasPendingSync({ payments: [{ pending: true }] })).toBe(true);
+  });
+
+  it("venda e pagamentos sincronizados não têm pendência", () => {
+    expect(saleHasPendingSync({ payments: [{}, { pending: false }] })).toBe(false);
+    expect(saleHasPendingSync({ payments: [] })).toBe(false);
   });
 });

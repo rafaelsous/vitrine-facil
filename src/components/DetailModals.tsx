@@ -1,14 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import {
-  Dimensions,
-  FlatList,
-  Image,
-  Modal,
-  Pressable,
-  ScrollView,
-  Text,
-  View,
-} from "react-native";
+import { Dimensions, FlatList, Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChevronLeft, ChevronRight, Minus, Plus, TriangleAlert, X } from "lucide-react-native";
 
@@ -41,6 +32,7 @@ import {
 import { getThemeColors } from "../theme";
 import { ActionButtonPair, Button, offlineReason } from "./Button";
 import { ProductThumbnail } from "./ProductThumbnail";
+import { CachedImage } from "./CachedImage";
 import { ShareProductModal } from "./ShareProductModal";
 import { ToastViewport } from "./Toast";
 import { ModalKeyboardContainer } from "./AppKeyboardAvoidingView";
@@ -217,7 +209,7 @@ function InfoRow({
 }
 
 type PhotoViewerProps = {
-  photos: { id: string; url?: string }[];
+  photos: { id: string; path: string; url?: string }[];
   initialIndex: number;
   productName: string;
   onClose: () => void;
@@ -230,7 +222,7 @@ type PhotoViewerProps = {
 function PhotoViewer({ photos, initialIndex, productName, onClose }: Readonly<PhotoViewerProps>) {
   const width = Dimensions.get("window").width;
   const [index, setIndex] = useState(initialIndex);
-  const listRef = useRef<FlatList<{ id: string; url?: string }>>(null);
+  const listRef = useRef<FlatList<{ id: string; path: string; url?: string }>>(null);
   const goTo = (next: number) => {
     const clamped = Math.max(0, Math.min(photos.length - 1, next));
     setIndex(clamped);
@@ -271,8 +263,10 @@ function PhotoViewer({ photos, initialIndex, productName, onClose }: Readonly<Ph
           }
           renderItem={({ item, index: itemIndex }) => (
             <View style={{ width }} className="flex-1 items-center justify-center">
-              <Image
-                source={{ uri: item.url }}
+              <CachedImage
+                bucket="product-photos"
+                path={item.path}
+                remoteUrl={item.url}
                 accessibilityLabel={`Foto ${itemIndex + 1} de ${productName} em tamanho maior`}
                 style={{ width, height: "100%" }}
                 resizeMode="contain"
@@ -502,7 +496,7 @@ export function ProductDetailModal({
   const [viewerIndex, setViewerIndex] = useState<number>();
   const [shareOpen, setShareOpen] = useState(false);
   if (!product) return null;
-  const visiblePhotos = product.photos.filter((photo) => photo.url);
+  const visiblePhotos = product.photos.filter((photo) => photo.path);
   const isOut = product.stock === 0;
   const isLow = !isOut && product.lowStockAt > 0 && product.stock <= product.lowStockAt;
   const margin =
@@ -532,8 +526,10 @@ export function ProductDetailModal({
               accessibilityLabel={`Abrir foto ${index + 1} de ${product.name} em tamanho maior`}
               onPress={() => setViewerIndex(index)}
             >
-              <Image
-                source={{ uri: photo.url }}
+              <CachedImage
+                bucket="product-photos"
+                path={photo.path}
+                remoteUrl={photo.url}
                 style={{ width: 280, height: 280, borderRadius: 20 }}
                 resizeMode="cover"
               />

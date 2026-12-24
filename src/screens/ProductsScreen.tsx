@@ -307,15 +307,15 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
       Object.fromEntries(product.variants.map((variant) => [variant.label, variant.stock])),
     );
     setColor(product.color ?? "");
+    // Todas as fotos salvas entram no formulário pelo caminho: a
+    // exibição vem do cache local, sem depender de URL assinada.
     setPhotoDrafts(
-      product.photos
-        .filter((photo) => photo.url)
-        .map((photo) => ({
-          key: photo.id,
-          uri: photo.url as string,
-          existingId: photo.id,
-          existingPath: photo.path,
-        })),
+      product.photos.map((photo) => ({
+        key: photo.id,
+        uri: photo.url ?? "",
+        existingId: photo.id,
+        existingPath: photo.path,
+      })),
     );
     setRemovedPhotos([]);
     setVisibleInCatalog(product.visibleInCatalog !== false);

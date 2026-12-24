@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { Image, Pressable, Text, View } from "react-native";
+
+import { CachedImage } from "./CachedImage";
 import { Image as PhotoIcon, Store as StoreIcon } from "lucide-react-native";
 
 import { pickStoreLogo } from "../lib/storeLogo";
@@ -10,12 +12,19 @@ import { notifyError } from "../lib/toast";
 
 export function StoreLogoPicker({
   uri,
+  cachePath,
   onChange,
   compact = false,
   optional = false,
   disabled = false,
 }: Readonly<{
   uri?: string;
+  /**
+   * Caminho da logo já salva no Storage, quando uri é a logo atual da
+   * loja: exibe do cache local do aparelho. Logo recém-escolhida não
+   * tem cachePath e exibe do arquivo escolhido.
+   */
+  cachePath?: string;
   onChange: (uri?: string) => void;
   compact?: boolean;
   optional?: boolean;
@@ -30,7 +39,18 @@ export function StoreLogoPicker({
   const iconSize = compact ? 30 : 44;
 
   let logoContent: React.ReactNode;
-  if (showImage) {
+  if (showImage && cachePath) {
+    logoContent = (
+      <CachedImage
+        bucket="store-logos"
+        path={cachePath}
+        remoteUrl={uri}
+        style={{ width: "100%", height: "100%" }}
+        resizeMode="cover"
+        onError={() => setImageFailed(true)}
+      />
+    );
+  } else if (showImage) {
     logoContent = (
       <Image
         source={{ uri }}

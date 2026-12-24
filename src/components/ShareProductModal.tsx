@@ -5,6 +5,7 @@ import * as FileSystem from "expo-file-system/legacy";
 
 import { isNativeShareMissing, loadNativeShare } from "../lib/nativeShare";
 import { buildProductShareMessage, isShareCancelled } from "../lib/shareProduct";
+import { ensureCachedImage } from "../lib/imageCache";
 import { notifyError, notifyWarning } from "../lib/toast";
 import type { Product } from "../store/AppStore";
 import { getThemeColors } from "../theme";
@@ -30,12 +31,19 @@ export function ShareProductModal({ product, isDark, onClose }: Readonly<Props>)
   const insets = useSafeAreaInsets();
   const [message, setMessage] = useState(() => buildProductShareMessage(product));
   const [sharing, setSharing] = useState(false);
-  const coverUrl = product.photos.find((photo) => photo.url)?.url;
+  const cover = product.photos[0];
+  const coverUrl = cover?.url;
 
-  async function downloadCover(url: string): Promise<string> {
+  async function coverFileUri(): Promise<string | undefined> {
+    if (!cover?.path) return undefined;
+    // Foto já no aparelho vai direto, sem rede; senão baixa uma vez
+    // para o cache local e reaproveita nas próximas.
+    const cached = await ensureCachedImage("product-photos", cover.path, coverUrl);
+    if (cached) return cached;
+    if (!coverUrl) return undefined;
     if (!FileSystem.cacheDirectory) throw new Error("pasta de cache indisponível");
     const fileUri = `${FileSystem.cacheDirectory}produto-compartilhar-${Date.now()}.jpg`;
-    const result = await FileSystem.downloadAsync(url, fileUri);
+    const result = await FileSystem.downloadAsync(coverUrl, fileUri);
     if (result.status !== 200) throw new Error(`download da foto respondeu ${result.status}`);
     return result.uri;
   }
@@ -68,7 +76,7 @@ export function ShareProductModal({ product, isDark, onClose }: Readonly<Props>)
         await sendViaSystem(text);
         return;
       }
-      const url = coverUrl ? await downloadCover(coverUrl) : undefined;
+      const url = await coverFileUri();
       try {
         const result = await nativeShare.shareSingle({
           social: "whatsapp" as never,
@@ -125,7 +133,7 @@ export function ShareProductModal({ product, isDark, onClose }: Readonly<Props>)
             Compartilhar no WhatsApp
           </Text>
           <Text className="mt-2 text-base" style={{ color: colors.muted }}>
-            {coverUrl
+            {cover?.path
               ? "A foto principal do produto vai anexada. Você pode editar o texto antes de enviar e escolher o contato no WhatsApp."
               : "Este produto não tem foto, então só o texto será enviado. Você pode editá-lo antes de enviar e escolher o contato no WhatsApp."}
           </Text>

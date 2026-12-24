@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Image, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import {
   ChevronRight,
   Package,
@@ -14,6 +14,7 @@ import { BottomTabScreenProps } from "@react-navigation/bottom-tabs";
 import { RootTabParamList } from "../../App";
 import { Button, Card, Screen, money, offlineReason } from "../components/UI";
 import { HomeSkeleton } from "../components/ScreenSkeletons";
+import { CachedImage } from "../components/CachedImage";
 
 import { useApp } from "../store/AppStore";
 import { summarizeReceivables } from "../lib/receivables";
@@ -34,7 +35,7 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
     refreshCurrentStore,
   } = useApp();
   const colors = getThemeColors(isDark);
-  const [failedLogoUrl, setFailedLogoUrl] = useState<string>();
+  const [failedLogoPath, setFailedLogoPath] = useState<string>();
 
   const monthSummary = useMemo(() => {
     const now = new Date();
@@ -86,13 +87,15 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
           className="h-20 w-20 items-center justify-center overflow-hidden rounded-3xl border-2"
           style={{ backgroundColor: colors.surface, borderColor: colors.primaryText }}
         >
-          {currentStore?.logoUrl && failedLogoUrl !== currentStore.logoUrl ? (
-            <Image
-              source={{ uri: currentStore.logoUrl }}
-              className="h-full w-full"
+          {currentStore?.logoPath && failedLogoPath !== currentStore.logoPath ? (
+            <CachedImage
+              bucket="store-logos"
+              path={currentStore.logoPath}
+              remoteUrl={currentStore.logoUrl}
+              style={{ width: "100%", height: "100%" }}
               resizeMode="cover"
               accessibilityLabel={`Logo da loja ${currentStore.name}`}
-              onError={() => setFailedLogoUrl(currentStore.logoUrl)}
+              onError={() => setFailedLogoPath(currentStore.logoPath ?? undefined)}
             />
           ) : (
             <StoreIcon color={colors.primaryText} size={32} />
