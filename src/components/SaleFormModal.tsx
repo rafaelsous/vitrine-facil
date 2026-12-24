@@ -408,7 +408,7 @@ function SaleFormFields(props: Readonly<SaleFormFieldsProps>) {
         {PAYMENT_METHODS.map((method) => (
           <Chip
             key={method}
-            label={method}
+            label={method === "Fiado" ? "A prazo" : method}
             selected={payment === method}
             onPress={() => props.onChangePayment(method)}
           />
@@ -417,7 +417,7 @@ function SaleFormFields(props: Readonly<SaleFormFieldsProps>) {
       {isFiadoPayment ? (
         <View className="mt-3 flex-row">
           <DateField
-            label="Vencimento do fiado"
+            label="Vencimento a prazo"
             value={dueDate}
             minimumDate={todayStart()}
             onChange={props.onChangeDueDate}
@@ -546,7 +546,7 @@ function saleSuccessMessage(params: {
 }): string {
   if (params.editing) return "Venda atualizada: estoque e financeiro ajustados.";
   if (params.isFiadoPayment) {
-    return `Venda fiado registrada: ${money(params.total)} a receber de ${params.customerName ?? "cliente"}.`;
+    return `Venda a prazo registrada: ${money(params.total)} a receber de ${params.customerName ?? "cliente"}.`;
   }
   return `Venda registrada: ${money(params.total)} no financeiro.`;
 }
@@ -804,7 +804,7 @@ export function SaleFormModal({
   const total = cartTotal(cart);
   const selectedCustomer = customers.find((customer) => customer.id === customerId);
   const isFiadoPayment = payment === "Fiado";
-  // Vencimento original: manter um fiado antigo já vencido sem trocar
+  // Vencimento original: manter uma venda a prazo antiga já vencida sem trocar
   // a data continua permitido na edição (ver dueDateError).
   const originalDueDate = parseISODate(editingSale?.dueDate);
   const canSave = cartCanSave({

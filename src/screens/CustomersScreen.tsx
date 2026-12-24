@@ -125,7 +125,7 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
     const balance = customerBalance(sales, customer.id);
     const warning =
       balance > 0
-        ? ` Ele tem ${money(balance)} a receber no fiado; as vendas continuam registradas, mas sem cliente vinculado.`
+        ? ` Ele tem ${money(balance)} a receber a prazo; as vendas continuam registradas, mas sem cliente vinculado.`
         : " As vendas dele continuam registradas, mas sem cliente vinculado.";
     const confirmed = await confirmAction({
       title: "Excluir cliente",
@@ -217,7 +217,7 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
       return (
         <EmptyState
           title="Nenhum cliente ainda"
-          message="Cadastre clientes pelo botão abaixo para vincular cada venda, acompanhar o histórico de compras e controlar o fiado."
+          message="Cadastre clientes pelo botão abaixo para vincular cada venda, acompanhar o histórico de compras e controlar as vendas a prazo."
         />
       );
     }
@@ -285,7 +285,7 @@ export function CustomersScreen({ navigation }: Readonly<{ navigation?: BlurNavi
               onChangeText={(value) => setPhone(formatPhoneInput(value))}
               keyboardType="phone-pad"
               placeholder="Ex.: (11) 98765-4321"
-              helperText="Opcional, para cobrar o fiado pelo WhatsApp"
+              helperText="Opcional, para cobrar a venda a prazo pelo WhatsApp"
             />
             <Field
               label="Observações"

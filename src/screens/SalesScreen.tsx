@@ -29,6 +29,7 @@ import { Sale, useApp } from "../store/AppStore";
 import {
   RECEIVABLE_STATUS_LABEL,
   isFiado,
+  paymentMethodLabel,
   receivableStatus,
   saleBalance,
 } from "../lib/receivables";
@@ -83,7 +84,7 @@ function SaleHistoryRow({
             {new Date(sale.date).toLocaleDateString("pt-BR")} · {sale.quantity} un.
             {sale.items.length === 1 && sale.variantLabel
               ? ` · Tam. ${sale.variantLabel}`
-              : ""} · {sale.payment}
+              : ""} · {paymentMethodLabel(sale.payment)}
             {" · "}
             {customerName ?? "Sem cliente"}
           </Text>
@@ -160,7 +161,7 @@ export function SalesScreen({
           )
           .join(" ")} ${
           customers.find((item) => item.id === sale.customerId)?.name ?? "Sem cliente"
-        } ${sale.payment}`,
+        } ${sale.payment} ${paymentMethodLabel(sale.payment)}`,
       ).includes(normalizedQuery),
     );
   }, [sales, products, customers, query]);

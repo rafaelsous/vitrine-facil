@@ -8,7 +8,12 @@
  */
 import { slugify } from "./format";
 import { sortVariantsBySize } from "./sizeOrder";
-import { RECEIVABLE_STATUS_LABEL, receivableStatus, saleBalance } from "./receivables";
+import {
+  RECEIVABLE_STATUS_LABEL,
+  paymentMethodLabel,
+  receivableStatus,
+  saleBalance,
+} from "./receivables";
 
 export type ExportProduct = {
   name: string;
@@ -169,7 +174,7 @@ export function salesCsv(
       csvDate(sale.date),
       customer?.name ?? "Sem cliente",
       customer?.phone ?? "",
-      sale.payment,
+      paymentMethodLabel(sale.payment),
       RECEIVABLE_STATUS_LABEL[receivableStatus(sale, today)],
       csvDate(sale.dueDate),
       productName(item.productId),
@@ -189,7 +194,7 @@ export function salesCsv(
       "Telefone / WhatsApp",
       "Forma de pagamento",
       "Situação",
-      "Vencimento do fiado",
+      "Vencimento a prazo",
       "Produto",
       "Tamanho / variação",
       "Quantidade",
@@ -209,7 +214,7 @@ export function financeCsv(entries: ExportFinanceEntry[]): string {
     entries.map((entry) => [
       csvDate(entry.date),
       entry.type === "income" ? "Entrada" : "Saída",
-      entry.description,
+      entry.description === "Pagamento de fiado" ? "Pagamento a prazo" : entry.description,
       csvMoney(entry.amount),
       entry.saleId ? "Venda" : "Manual",
     ]),

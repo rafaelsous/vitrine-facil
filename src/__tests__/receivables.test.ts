@@ -2,6 +2,7 @@ import {
   customerBalance,
   isFiado,
   isOverdue,
+  paymentMethodLabel,
   receivableStatus,
   saleBalance,
   saleEditBlockedReason,
@@ -19,13 +20,19 @@ const fiado = (over: Partial<Parameters<typeof saleBalance>[0]> = {}) => ({
   ...over,
 });
 
-describe("fiado: saldo e status", () => {
-  it("identifica fiado sem diferenciar caixa/espaços", () => {
+describe("venda a prazo: saldo e status", () => {
+  it("rótulo visível é A prazo; valor gravado continua Fiado", () => {
+    expect(paymentMethodLabel("Fiado")).toBe("A prazo");
+    expect(paymentMethodLabel(" fiado ")).toBe("A prazo");
+    expect(paymentMethodLabel("Pix")).toBe("Pix");
+  });
+
+  it("identifica venda a prazo sem diferenciar caixa/espaços", () => {
     expect(isFiado({ payment: " fiado " })).toBe(true);
     expect(isFiado({ payment: "Pix" })).toBe(false);
   });
 
-  it("saldo é total menos pago; não-fiado não tem saldo", () => {
+  it("saldo é total menos pago; venda à vista não tem saldo", () => {
     expect(saleBalance(fiado())).toBe(100);
     expect(saleBalance(fiado({ amountPaid: 40 }))).toBe(60);
     expect(saleBalance(fiado({ amountPaid: 100 }))).toBe(0);

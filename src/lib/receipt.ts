@@ -67,7 +67,7 @@ export function buildReceiptHtml(data: ReceiptData): string {
 
   const paymentRows = fiado
     ? [
-        row("Forma de pagamento", "Fiado"),
+        row("Forma de pagamento", "A prazo"),
         row("Situação", status),
         ...(sale.dueDate ? [row("Vencimento", csvDate(sale.dueDate))] : []),
         row("Valor pago", money(sale.amountPaid)),

@@ -72,7 +72,7 @@ describe("data da venda", () => {
   });
 });
 
-describe("vencimento do fiado", () => {
+describe("vencimento da venda a prazo", () => {
   it("hoje e futuro são válidos; passado é recusado", () => {
     expect(dueDateError(today, today)).toBeNull();
     expect(dueDateError(new Date(2027, 0, 20), today)).toBeNull();

@@ -175,7 +175,7 @@ export type Sale = {
   clientRequestId?: string;
   /** Cliente da venda; null só em vendas antigas (legado). */
   customerId?: string | null;
-  /** Vencimento do fiado (yyyy-MM-dd); null fora do fiado. */
+  /** Vencimento da venda a prazo (yyyy-MM-dd); null fora dela. */
   dueDate?: string | null;
   /** Quanto já foi recebido desta venda. */
   amountPaid: number;
@@ -228,6 +228,19 @@ function getAuthErrorMessage(error: unknown, fallback: string) {
     return "A senha é muito fraca. Use pelo menos 6 caracteres.";
   }
   return fallback;
+}
+
+/**
+ * Mensagens do banco ainda falam "fiado" (migrations aplicadas não
+ * mudam); na tela o termo é "a prazo". Traduz só a exibição.
+ */
+function displayServerMessage(message: string): string {
+  return message
+    .replaceAll("data de vencimento do fiado", "data de vencimento da venda a prazo")
+    .replaceAll("Só vendas no fiado", "Só vendas a prazo")
+    .replaceAll("Este fiado já está quitado", "Esta venda a prazo já está quitada")
+    .replaceAll("fiado", "a prazo")
+    .replaceAll("Fiado", "A prazo");
 }
 
 function getOperationErrorMessage(error: unknown, operation: string) {
@@ -283,7 +296,7 @@ function getOperationErrorMessage(error: unknown, operation: string) {
     "use só letras minúsculas",
   ];
   if (knownMessages.some((known) => message.includes(known)) && operationError?.message) {
-    return operationError.message;
+    return displayServerMessage(operationError.message);
   }
   if (
     message.includes("network") ||
@@ -1225,7 +1238,7 @@ async function loadStoreData(storeId: string): Promise<StoreData> {
   const entries = (entriesResponse.data ?? []).map((row) => ({
     id: row.id,
     type: row.type as "income" | "expense",
-    description: row.description,
+    description: row.description === "Pagamento de fiado" ? "Pagamento a prazo" : row.description,
     amount: Number(row.amount),
     date: row.date,
     saleId: row.sale_id,

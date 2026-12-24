@@ -9,7 +9,7 @@ describe("escapeHtml", () => {
 });
 
 describe("buildReceiptHtml", () => {
-  it("recibo de fiado parcial: itens, vencimento, pago e saldo", () => {
+  it("recibo de venda a prazo parcial: itens, vencimento, pago e saldo", () => {
     const html = buildReceiptHtml({
       storeName: "Ana <Modas>",
       customerName: "Juliana Almeida",
@@ -31,6 +31,8 @@ describe("buildReceiptHtml", () => {
     expect(html).toContain("Recibo de venda · 22/12/2026");
     expect(html).toContain("Juliana Almeida");
     expect(html).toContain("Tênis Casual · Tam. 38");
+    expect(html).toContain("A prazo");
+    expect(html).not.toContain("Fiado");
     expect(html).toContain("Parcial");
     expect(html).toContain("29/01/2027");
     expect(html).toContain("Saldo a receber");

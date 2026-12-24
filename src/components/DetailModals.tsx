@@ -17,6 +17,7 @@ import {
   RECEIVABLE_STATUS_LABEL,
   customerBalance,
   isFiado,
+  paymentMethodLabel,
   receivableStatus,
   saleBalance,
   saleEditBlockedReason,
@@ -615,7 +616,7 @@ type SalePaymentFormProps = {
   onSubmit: (amount: number, method: string) => Promise<void>;
 };
 
-/** Formulário de pagamento (parcial ou total) de um fiado em aberto. */
+/** Formulário de pagamento (parcial ou total) de uma venda a prazo em aberto. */
 function SalePaymentForm({ balance, isDark, onCancel, onSubmit }: Readonly<SalePaymentFormProps>) {
   const colors = getThemeColors(isDark);
   const [amount, setAmount] = useState(moneyInputValue(balance));
@@ -687,7 +688,7 @@ type FiadoSectionProps = {
   onSubmitPayment: (amount: number, method: string) => Promise<void>;
 };
 
-/** Bloco do fiado nos detalhes: vencimento, saldo, pagamentos e registro. */
+/** Bloco da venda a prazo nos detalhes: vencimento, saldo, pagamentos e registro. */
 function FiadoSection({
   sale,
   isDark,
@@ -754,9 +755,9 @@ function FiadoSection({
         />
       ) : null}
       <Text className="mt-4 text-base" style={{ color: colors.muted }}>
-        No fiado, a receita entra no Financeiro a cada pagamento registrado. Editar ou excluir a
-        venda ajusta estoque e financeiro automaticamente; venda com pagamentos registrados não pode
-        ser editada.
+        Na venda a prazo, a receita entra no Financeiro a cada pagamento registrado. Editar ou
+        excluir a venda ajusta estoque e financeiro automaticamente; venda com pagamentos
+        registrados não pode ser editada.
       </Text>
     </>
   );
@@ -830,7 +831,7 @@ export function SaleDetailModal({
       if (remaining > 0) {
         notifySuccess(`Pagamento registrado. Ainda faltam ${money(remaining)}.`);
       } else {
-        notifySuccess("Fiado quitado. Pagamento registrado no Financeiro.");
+        notifySuccess("Venda a prazo quitada. Pagamento registrado no Financeiro.");
         onClose();
       }
     } catch (error) {
@@ -933,7 +934,11 @@ export function SaleDetailModal({
         value={date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
         isDark={isDark}
       />
-      <InfoRow label="Forma de pagamento" value={sale.payment} isDark={isDark} />
+      <InfoRow
+        label="Forma de pagamento"
+        value={paymentMethodLabel(sale.payment)}
+        isDark={isDark}
+      />
       <InfoRow label="Total da venda" value={money(sale.total)} isDark={isDark} strong />
       <InfoRow label="Cliente" value={customer ? customer.name : "Sem cliente"} isDark={isDark} />
       {customer?.phone ? (
@@ -1017,7 +1022,7 @@ type CustomerDetailProps = {
 /**
  * Detalhes do cliente, no mesmo formato de produto e venda: a lista
  * fica para consultar, e editar/excluir vivem aqui, com o contexto do
- * histórico e do fiado em aberto.
+ * histórico e das vendas a prazo em aberto.
  */
 export function CustomerDetailModal({
   customer,
@@ -1063,7 +1068,7 @@ export function CustomerDetailModal({
         >
           <TriangleAlert color={colors.warning} size={20} />
           <Text className="flex-1 text-base font-semibold" style={{ color: colors.warning }}>
-            Tem {money(balance)} a receber no fiado.
+            Tem {money(balance)} a receber a prazo.
           </Text>
         </View>
       ) : null}
@@ -1106,7 +1111,8 @@ export function CustomerDetailModal({
                 {sale.items.length === 1 && sale.variantLabel ? ` · Tam. ${sale.variantLabel}` : ""}
               </Text>
               <Text className="mt-1 text-sm" style={{ color: colors.muted }}>
-                {new Date(sale.date).toLocaleDateString("pt-BR")} · {sale.payment}
+                {new Date(sale.date).toLocaleDateString("pt-BR")} ·{" "}
+                {paymentMethodLabel(sale.payment)}
                 {isFiado(sale) && saleBalance(sale) > 0
                   ? ` · faltam ${money(saleBalance(sale))}`
                   : ""}

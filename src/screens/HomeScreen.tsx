@@ -61,10 +61,11 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
     receivables.overdueCount > 0
       ? `, ${receivables.overdueCount} vencidas somando ${money(receivables.overdueTotal)}`
       : "";
-  const receivablesLabel = `Total a receber no fiado: ${money(receivables.total)}, ${receivables.openCount} vendas em aberto${overdueLabel}. Toque para ver as vendas.`;
-  let openLabel = "Nenhum fiado em aberto";
-  if (receivables.openCount === 1) openLabel = "1 venda fiado em aberto";
-  else if (receivables.openCount > 1) openLabel = `${receivables.openCount} vendas fiado em aberto`;
+  const receivablesLabel = `Total a receber a prazo: ${money(receivables.total)}, ${receivables.openCount} vendas em aberto${overdueLabel}. Toque para ver as vendas.`;
+  let openLabel = "Nenhuma venda a prazo em aberto";
+  if (receivables.openCount === 1) openLabel = "1 venda a prazo em aberto";
+  else if (receivables.openCount > 1)
+    openLabel = `${receivables.openCount} vendas a prazo em aberto`;
 
   const stock = products.reduce((total, product) => total + product.stock, 0);
   const low = products.filter((product) => product.stock <= product.lowStockAt).length;

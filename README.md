@@ -40,7 +40,7 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
   senha, múltiplas lojas vinculadas ao mesmo usuário, logo da loja
   (opcional, com recorte quadrado) e tema dinâmico: por padrão acompanha o tema do dispositivo (claro/escuro, reagindo à troca no sistema), e na aba Conta, na seção Aparência, um botão único alterna entre claro, escuro e automático (ícone de sol, lua ou contraste, mostrando o estado atual). A aba Conta é organizada em seções: Conta, Aparência, Lojas vinculadas, Catálogo por link e Exportar dados da loja — as duas últimas recolhíveis pelo título e ocultas por padrão, para não ocupar a tela de quem só passou pela Conta.
 * **Início**: saldo do mês (entradas − saídas), **card "Total a receber"**
-  (soma dos fiados em aberto, com destaque dos vencidos; toque abre as
+  (soma das vendas a prazo em aberto, com destaque dos vencidos; toque abre as
   Vendas), itens em estoque, produtos com estoque baixo e acesso rápido.
 * **Produtos**: cadastro, edição e exclusão, com categoria, cor, preço de
   venda e custo (com formatação monetária enquanto digita) e **vários
@@ -75,12 +75,12 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
 * **Clientes**: cadastro com nome, telefone/WhatsApp (com máscara) e
   observações; busca por nome/telefone; cada cliente mostra o resumo do
   histórico (nº de compras, total comprado, categoria que mais compra) e
-  quanto tem a receber no fiado. Tocar num cliente abre a **tela de
+  quanto tem a receber a prazo. Tocar num cliente abre a **tela de
   detalhes** (mesmo formato de produto e venda), com telefone,
   observações, histórico resumido, últimas compras e as ações de
   editar/excluir no rodapé.
 * **Vendas**: abre só com a **listagem de vendas** (busca por produto,
-  cliente ou pagamento, selo do fiado A receber / Parcial / Vencido /
+  cliente ou pagamento, selo da venda a prazo A receber / Parcial / Vencido /
   Pago e paginação ao rolar). O botão fixo **Registrar nova venda**, na
   parte inferior, abre a tela própria de registro
   (`src/components/SaleFormModal.tsx`) com busca e filtro por categoria e
@@ -94,25 +94,27 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
   futura — dá para lançar uma venda antiga esquecida, e o lançamento
   financeiro acompanha esse dia, então Home e Financeiro refletem o
   mês da venda; a lista ordena pela data da venda), forma de pagamento
-  (Pix, Dinheiro, Cartão ou Fiado) e total sempre visível no rodapé. Ao
+  (Pix, Dinheiro, Cartão ou A prazo) e total sempre visível no rodapé. O valor gravado
+  dessa forma de pagamento continua "Fiado" no banco; "A prazo" é só o
+  rótulo exibido na tela, no recibo e no CSV. Ao
   confirmar, volta para a listagem já mostrando a nova venda no topo
   (venda com data antiga entra na posição dela na lista); editar uma
-  venda abre a mesma tela preenchida, inclusive a data. No **fiado**, a
+  venda abre a mesma tela preenchida, inclusive a data. Na venda **a prazo**, a
   venda pede a **data de vencimento** (padrão +30 dias da data da
   venda, nunca antes de hoje; vencimento no passado é recusado no app
-  e no banco — na edição de um fiado antigo já vencido, manter o
+  e no banco — na edição de uma venda a prazo antiga já vencida, manter o
   vencimento original é permitido, trocar para outra data passada
   não) e **não lança receita na hora**: nos detalhes da
   venda dá para **registrar pagamento parcial ou total**, e cada
   pagamento lança a receita no Financeiro e baixa o saldo. Nas demais
   formas, a receita entra na hora. Tocar numa venda abre a **tela de
   detalhes da venda** (produto, cliente, tamanho, quantidade, preço
-  unitário, pagamento, data/hora, total e, no fiado, vencimento, já pago,
+  unitário, pagamento, data/hora, total e, na venda a prazo, vencimento, já pago,
   saldo e pagamentos, com a lista de itens da venda), onde ficam editar,
   excluir e registrar pagamento. Nos detalhes também fica
   **Compartilhar recibo em PDF**: gera o recibo da venda (loja, data,
   cliente, itens com tamanho/quantidade/preço, total, forma de
-  pagamento e, no fiado, vencimento, valor pago e saldo) com
+  pagamento e, na venda a prazo, vencimento, valor pago e saldo) com
   `expo-print` e abre a folha de compartilhamento do sistema
   (`expo-sharing`) para enviar por WhatsApp ou outro app; falha ao
   gerar/compartilhar mostra o motivo em português na própria tela.
@@ -155,7 +157,7 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
   (ligado por padrão); produto oculto ou esgotado não aparece na
   página. A página lê os dados por uma única função pública do banco
   (`get_public_catalog`, migration `0011`) que só devolve campos de
-  vitrine — custo, cliente, venda, fiado e financeiro nunca saem — e
+  vitrine — custo, cliente, venda, contas a prazo e financeiro nunca saem — e
   as fotos/logo exibidas são cópias no bucket público `catalog-photos`,
   sincronizadas ao ligar/salvar e apagadas ao desligar/ocultar/excluir
   (os buckets originais continuam privados). Sem a migration `0011` o
@@ -228,7 +230,7 @@ com o polegar (Novo produto, Registrar nova venda, Novo cliente,
   cartão na raiz seguindo o tema claro/escuro, em português, data
   selecionada em destaque no topo, hoje com anel e ponto, dia escolhido
   preenchido na cor da marca e dias fora do intervalo desabilitados —
-  usado na data da venda, no vencimento do fiado e nos filtros do
+  usado na data da venda, no vencimento da venda a prazo e nos filtros do
   Financeiro). Ao salvar uma venda, o botão nunca fica mudo: se algo
   impede salvar (item, cliente, data ou estoque) ou o servidor recusa,
   o motivo aparece em aviso fixo na própria tela, além do toast; o
@@ -323,9 +325,9 @@ No SQL Editor do seu projeto Supabase, execute as migrations **nesta ordem**:
 | 5     | `0005_product_variants.sql`          | Variações/tamanhos por produto, com estoque próprio e venda por tamanho                                                                         |
 | 6     | `0006_product_photos.sql`            | Fotos de produto: tabela `product_photos` e bucket privado `product-photos`                                                                     |
 | 7     | `0007_product_photos_policy_fix.sql` | Corrige as policies de insert das fotos (upload recusado por RLS)                                                                               |
-| 8     | `0008_customers_and_receivables.sql` | Clientes, cliente obrigatório na venda, fiado com vencimento e pagamentos parciais                                                              |
+| 8     | `0008_customers_and_receivables.sql` | Clientes, cliente obrigatório na venda, venda a prazo com vencimento e pagamentos parciais                                                      |
 | 9     | `0009_multi_item_sales.sql`          | Venda com vários produtos: RPCs `create_sale_items`/`update_sale_items`                                                                         |
-| 10    | `0010_sale_date_and_due_date.sql`    | Data da venda informável e vencimento do fiado sem data passada                                                                                 |
+| 10    | `0010_sale_date_and_due_date.sql`    | Data da venda informável e vencimento a prazo sem data passada                                                                                  |
 | 11    | `0011_public_catalog.sql`            | Catálogo por link: apelido/configuração da loja, visibilidade do produto, função pública `get_public_catalog` e bucket público `catalog-photos` |
 | 12    | `0012_product_barcodes.sql`          | Código de barras opcional no produto e na variante, único por loja em cada nível                                                                |
 
@@ -347,7 +349,7 @@ e sem a migration salvar venda falha. As RPCs novas substituem as da
 `0009` com o parâmetro opcional (default `null`), então o app antigo
 continua registrando venda com a data de hoje até a troca. A data da
 venda fica em `sales.date` e no lançamento financeiro vinculado;
-pagamento de fiado continua lançando receita na data do recebimento.
+pagamento a prazo continua lançando receita na data do recebimento.
 A migration `0009` (venda com vários produtos) deve ser aplicada
 **junto com a versão nova do app, na mesma janela**: o app novo registra
 vendas pelas RPCs `create_sale_items`/`update_sale_items` e sem a
@@ -355,7 +357,7 @@ migration o registro de venda falha. As RPCs antigas de item único
 continuam existindo, então o app antigo segue funcionando até a troca.
 A migration `0006` (fotos) pode ser aplicada a qualquer momento antes de
 usar as fotos; sem ela o app funciona normalmente, apenas sem fotos.
-A migration `0008` (clientes/fiado) deve ser aplicada **junto com a
+A migration `0008` (clientes/vendas a prazo) deve ser aplicada **junto com a
 versão nova do app, na mesma janela**: `create_sale`/`update_sale` mudam
 de assinatura e passam a exigir cliente, então app antigo e novo não
 funcionam com o banco do outro. Vendas existentes nascem quitadas
@@ -827,10 +829,10 @@ usuário e a loja recém-criados.
 - Os testes automatizados (`src/__tests__/`, Jest + React Native Testing
   Library) cobrem formatação/validação de valores, formulário de produto,
   estoque baixo/esgotado, filtro financeiro por período, e-mail, toast,
-  compartilhamento no WhatsApp, clientes/fiado, busca de clientes,
+  compartilhamento no WhatsApp, clientes/vendas a prazo, busca de clientes,
   carrinho de venda com vários itens, catálogo por link (apelido/telefone/mensagem de pedido/visibilidade), código de barras (normalização, busca variante-primeiro, conflito, código interno, Code128 e etiqueta), exportação CSV (escape de
   separador/aspas/quebra de linha, BOM, valores e datas), recibo em
-  PDF (HTML e escape de textos do usuário, fiado parcial), calendário próprio e validações
+  PDF (HTML e escape de textos do usuário, venda a prazo parcial), calendário próprio e validações
   de data da venda/vencimento, id de requisição, seleção/câmera
   de fotos do produto e logo da loja (módulos do Expo mockados),
   componentes básicos, seção recolhível e interruptor, leitor de

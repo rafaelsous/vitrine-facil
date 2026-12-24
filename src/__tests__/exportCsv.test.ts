@@ -89,7 +89,7 @@ describe("CSVs por tipo", () => {
     expect(csv).toContain("Mariana Costa;11900000001;;1;419,70;319,70");
   });
 
-  it("vendas: uma linha por item, com saldo do fiado parcial", () => {
+  it("vendas: uma linha por item, com saldo da venda a prazo parcial", () => {
     const csv = salesCsv(
       [sale],
       [
@@ -101,7 +101,7 @@ describe("CSVs por tipo", () => {
     );
     const lines = csv.trim().split("\r\n");
     expect(lines).toHaveLength(3); // cabeçalho + 2 itens
-    expect(lines[1]).toContain("22/12/2026;Mariana Costa;11900000001;Fiado;Parcial;20/01/2027");
+    expect(lines[1]).toContain("22/12/2026;Mariana Costa;11900000001;A prazo;Parcial;20/01/2027");
     expect(lines[1]).toContain("Vestido Midi;M;2;149,90;299,80;419,70;100,00;319,70");
     expect(lines[2]).toContain("Bolsa;;1;119,90;119,90");
   });

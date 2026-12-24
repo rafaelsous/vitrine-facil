@@ -1,7 +1,7 @@
 /**
  * Lógica pura do calendário próprio do app (sem biblioteca nativa):
  * grade do mês, nomes em português e validações de data da venda e
- * vencimento do fiado. Todas as comparações são por dia local, sem
+ * vencimento da venda a prazo. Todas as comparações são por dia local, sem
  * hora — a usuária escolhe um dia, não um instante.
  */
 
@@ -141,7 +141,7 @@ export function saleDateError(saleDate: Date | null, today: Date = todayStart())
 }
 
 /**
- * Vencimento do fiado: obrigatório e nunca no passado ao criar ou ao
+ * Vencimento da venda a prazo: obrigatório e nunca no passado ao criar ou ao
  * trocar a data. Exceção de edição: se a venda antiga já está vencida
  * e o vencimento não foi alterado, manter a data original é permitido
  * (senão editar qualquer outra coisa travaria sem saída); trocar para
@@ -152,16 +152,16 @@ export function dueDateError(
   today: Date = todayStart(),
   originalDueDate?: Date | null,
 ): string | null {
-  if (!dueDate) return "Informe a data de vencimento do fiado.";
+  if (!dueDate) return "Informe a data de vencimento da venda a prazo.";
   if (compareDays(dueDate, today) < 0) {
     if (originalDueDate && isSameDay(dueDate, originalDueDate)) return null;
-    return "A data de vencimento do fiado não pode estar no passado. Escolha hoje ou um dia futuro.";
+    return "A data de vencimento da venda a prazo não pode estar no passado. Escolha hoje ou um dia futuro.";
   }
   return null;
 }
 
 /**
- * Vencimento sugerido ao escolher Fiado: +30 dias da data da venda,
+ * Vencimento sugerido ao escolher A prazo: +30 dias da data da venda,
  * mas nunca antes de hoje (venda antiga lançada hoje não nasce vencida).
  */
 export function suggestedDueDate(saleDate: Date, today: Date = todayStart()): Date {

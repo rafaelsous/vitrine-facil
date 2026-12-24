@@ -1,4 +1,4 @@
-/** Contas a receber (fiado): saldo, status e totais. Lógica pura/testável. */
+/** Contas a receber (vendas a prazo): saldo, status e totais. Lógica pura/testável. */
 
 export type ReceivableSale = {
   payment: string;
@@ -12,7 +12,7 @@ export type ReceivableStatus = "pago" | "a-receber" | "parcial" | "vencido";
 
 /**
  * Motivo pelo qual a venda não pode ser editada, ou null se pode.
- * Venda com pagamentos registrados (fiado parcial/total) é bloqueada
+ * Venda a prazo com pagamentos registrados (parcial/total) é bloqueada
  * também no banco (update_sale_items); a UI usa isto para explicar
  * antes de abrir o formulário, em vez de deixar salvar e falhar.
  */
@@ -25,7 +25,16 @@ export function isFiado(sale: Pick<ReceivableSale, "payment">): boolean {
   return sale.payment.trim().toLowerCase() === "fiado";
 }
 
-/** Saldo em aberto da venda (0 quando quitada ou não é fiado). */
+/**
+ * Rótulo visível da forma de pagamento. O valor gravado continua
+ * "Fiado" (banco e RPCs), mas na tela, recibo e CSV aparece
+ * "A prazo" — pedido da loja, termo mais profissional.
+ */
+export function paymentMethodLabel(payment: string): string {
+  return payment.trim().toLowerCase() === "fiado" ? "A prazo" : payment;
+}
+
+/** Saldo em aberto da venda (0 quando quitada ou não é a prazo). */
 export function saleBalance(sale: ReceivableSale): number {
   if (!isFiado(sale)) return 0;
   return Math.max(0, Math.round((sale.total - sale.amountPaid) * 100) / 100);
@@ -35,7 +44,7 @@ function startOfDay(date: Date): number {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 }
 
-/** Vencido: fiado em aberto com vencimento antes de hoje. */
+/** Vencido: venda a prazo em aberto com vencimento antes de hoje. */
 export function isOverdue(sale: ReceivableSale, today = new Date()): boolean {
   if (saleBalance(sale) <= 0 || !sale.dueDate) return false;
   const due = new Date(`${sale.dueDate}T00:00:00`);
@@ -56,9 +65,9 @@ export const RECEIVABLE_STATUS_LABEL: Record<ReceivableStatus, string> = {
 };
 
 export type ReceivablesSummary = {
-  /** Total em aberto de todos os fiados. */
+  /** Total em aberto de todas as vendas a prazo. */
   total: number;
-  /** Quantidade de vendas fiado em aberto. */
+  /** Quantidade de vendas a prazo em aberto. */
   openCount: number;
   /** Total vencido (parte do total em aberto). */
   overdueTotal: number;
