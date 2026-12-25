@@ -22,7 +22,7 @@ depois vai só o texto). **Pro:** tudo ilimitado, 5 fotos, catálogo por
 link, código de barras e etiqueta, exportação CSV, recibo em PDF,
 investido em mercadorias, financeiro completo e várias lojas. Lojas
 existentes viraram Pro na migration para ninguém perder o que já usa;
-lojas novas nascem gratuitas. Quem já tem mais que o limite não perde
+lojas novas nascem Pro durante o teste fechado (migration `0016`, para o testador não bater nos limites sem caminho para assinar; quando produção e cobrança entrarem, uma migration curta volta o padrão para gratuito e os testadores permanecem Pro). Quem já tem mais que o limite não perde
 nada — só não cadastra além dele. Sem a `0015`, o app trata a loja
 como Pro (nada trava) até a migration ser aplicada.
 
@@ -473,23 +473,24 @@ e o aplicativo Expo Go no celular (ou um emulador Android).
 
 No SQL Editor do seu projeto Supabase, execute as migrations **nesta ordem**:
 
-| Ordem | Arquivo                              | O que faz                                                                                                                                       |
-| ----- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1     | `0001_vitrine_facil.sql`             | Tabelas, perfil automático no cadastro e RLS                                                                                                    |
-| 2     | `0002_sale_finance_link.sql`         | Vínculo entre venda e lançamento financeiro                                                                                                     |
-| 3     | `0003_store_logos.sql`               | Bucket privado e policies das logos                                                                                                             |
-| 4     | `0004_security_and_integrity.sql`    | Isolamento entre lojas, papéis, constraints e funções transacionais de venda/loja                                                               |
-| 5     | `0005_product_variants.sql`          | Variações/tamanhos por produto, com estoque próprio e venda por tamanho                                                                         |
-| 6     | `0006_product_photos.sql`            | Fotos de produto: tabela `product_photos` e bucket privado `product-photos`                                                                     |
-| 7     | `0007_product_photos_policy_fix.sql` | Corrige as policies de insert das fotos (upload recusado por RLS)                                                                               |
-| 8     | `0008_customers_and_receivables.sql` | Clientes, cliente obrigatório na venda, venda a prazo com vencimento e pagamentos parciais                                                      |
-| 9     | `0009_multi_item_sales.sql`          | Venda com vários produtos: RPCs `create_sale_items`/`update_sale_items`                                                                         |
-| 10    | `0010_sale_date_and_due_date.sql`    | Data da venda informável e vencimento a prazo sem data passada                                                                                  |
-| 11    | `0011_public_catalog.sql`            | Catálogo por link: apelido/configuração da loja, visibilidade do produto, função pública `get_public_catalog` e bucket público `catalog-photos` |
-| 12    | `0012_product_barcodes.sql`          | Código de barras opcional no produto e na variante, único por loja em cada nível                                                                |
-| 13    | `0013_offline_sync.sql`              | Offline: idempotência de pagamento/movimentação, data do pagamento offline e venda já realizada sem recusa por estoque                          |
-| 14    | `0014_local_first_product_ids.sql`   | Local-first: produto e variações nascem com o ID gerado no aparelho (`save_product` idempotente na criação)                                     |
-| 15    | `0015_store_plans.sql`               | Fase 4: plano free/pro da loja (existentes viram Pro, novas nascem gratuitas) e contador mensal de compartilhamentos com foto no WhatsApp       |
+| Ordem | Arquivo                                      | O que faz                                                                                                                                       |
+| ----- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | `0001_vitrine_facil.sql`                     | Tabelas, perfil automático no cadastro e RLS                                                                                                    |
+| 2     | `0002_sale_finance_link.sql`                 | Vínculo entre venda e lançamento financeiro                                                                                                     |
+| 3     | `0003_store_logos.sql`                       | Bucket privado e policies das logos                                                                                                             |
+| 4     | `0004_security_and_integrity.sql`            | Isolamento entre lojas, papéis, constraints e funções transacionais de venda/loja                                                               |
+| 5     | `0005_product_variants.sql`                  | Variações/tamanhos por produto, com estoque próprio e venda por tamanho                                                                         |
+| 6     | `0006_product_photos.sql`                    | Fotos de produto: tabela `product_photos` e bucket privado `product-photos`                                                                     |
+| 7     | `0007_product_photos_policy_fix.sql`         | Corrige as policies de insert das fotos (upload recusado por RLS)                                                                               |
+| 8     | `0008_customers_and_receivables.sql`         | Clientes, cliente obrigatório na venda, venda a prazo com vencimento e pagamentos parciais                                                      |
+| 9     | `0009_multi_item_sales.sql`                  | Venda com vários produtos: RPCs `create_sale_items`/`update_sale_items`                                                                         |
+| 10    | `0010_sale_date_and_due_date.sql`            | Data da venda informável e vencimento a prazo sem data passada                                                                                  |
+| 11    | `0011_public_catalog.sql`                    | Catálogo por link: apelido/configuração da loja, visibilidade do produto, função pública `get_public_catalog` e bucket público `catalog-photos` |
+| 12    | `0012_product_barcodes.sql`                  | Código de barras opcional no produto e na variante, único por loja em cada nível                                                                |
+| 13    | `0013_offline_sync.sql`                      | Offline: idempotência de pagamento/movimentação, data do pagamento offline e venda já realizada sem recusa por estoque                          |
+| 14    | `0014_local_first_product_ids.sql`           | Local-first: produto e variações nascem com o ID gerado no aparelho (`save_product` idempotente na criação)                                     |
+| 15    | `0015_store_plans.sql`                       | Fase 4: plano free/pro da loja (existentes viram Pro, novas nascem gratuitas) e contador mensal de compartilhamentos com foto no WhatsApp       |
+| 16    | `0016_new_stores_pro_during_closed_test.sql` | Teste fechado: loja nova nasce Pro (só o default; existentes intocadas). Reverter para `free` quando produção e cobrança entrarem               |
 
 A migration `0014` (local-first) pode ser aplicada **antes ou depois**
 do app novo: o parâmetro novo de `save_product` tem default e o app

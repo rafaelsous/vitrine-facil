@@ -1,0 +1,17 @@
+-- Teste fechado: loja nova nasce Pro.
+--
+-- Motivo: quem cria loja agora são os testadores do teste fechado da
+-- Play, e ainda não existe cobrança (Play Billing só depois da
+-- produção). Se a loja nascesse gratuita, o testador bateria nos
+-- limites do plano gratuito sem nenhum caminho para assinar, usaria
+-- menos o app e o engajamento real dos 14 dias cairia.
+--
+-- Esta migration muda só o DEFAULT de stores.plan: lojas existentes
+-- não são tocadas (continuam como estão) e lojas novas nascem 'pro'.
+--
+-- REVERTER quando produção e cobrança entrarem: uma migration curta
+-- com o comando abaixo volta o padrão para gratuito, sem mexer nas
+-- lojas já criadas (testadores permanecem Pro):
+--
+--   alter table public.stores alter column plan set default 'free';
+alter table public.stores alter column plan set default 'pro';
