@@ -1,11 +1,23 @@
 /** @type {import('jest').Config} */
 module.exports = {
   preset: "jest-expo",
-  // CI sob carga estoura o padrão de 5s em hooks/testes de componente
-  // que passam isolados (2026-12-25: 5 timeouts, 361 testes verdes).
-  // 30s absorve a lentidão do runner sem mascarar falha real: teste
-  // travado de verdade continua falhando, só demora mais para cair.
-  testTimeout: 30000,
+  // Metade dos núcleos: no CI (4 vCPU) são 2 workers sem contenção;
+  // em máquina local com mais núcleos, 2 fixos estrangulavam a
+  // suíte fria para ~3 min (2026-12-25). 15s dá folga sem esconder
+  // travamento (30s fez a suíte levar ~5 min esperando timeouts).
+  maxWorkers: "50%",
+  testTimeout: 15000,
+  // forceExit: nenhum handle aberto (--detectOpenHandles limpo em
+  // 2026-12-25), mas no Windows o processo ficava minutos vivo
+  // depois de 366/366 — haste map/antivírus segurando a saída.
+  // Encerra ao fim dos testes; falha continua falhando.
+  forceExit: true,
+  // roots restritos: sem isso o haste map varre o projeto inteiro
+  // a cada execução — inclusive android/ gerado pelo prebuild na
+  // máquina de quem builda local — e o processo fica "correndo"
+  // muito depois de os testes passarem (2026-12-25, Windows).
+  roots: ["<rootDir>/src", "<rootDir>/jest"],
+  modulePathIgnorePatterns: ["<rootDir>/android", "<rootDir>/ios", "<rootDir>/coverage"],
   testMatch: ["**/__tests__/**/*.test.ts?(x)"],
   moduleNameMapper: {
     "^react-native-safe-area-context$": "<rootDir>/jest/mocks/safe-area-context.js",
