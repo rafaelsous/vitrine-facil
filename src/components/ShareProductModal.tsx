@@ -8,7 +8,8 @@ import { buildProductShareMessage, isShareCancelled } from "../lib/shareProduct"
 import { ensureCachedImage } from "../lib/imageCache";
 import { notifyError, notifyWarning } from "../lib/toast";
 import { useApp, type Product } from "../store/AppStore";
-import { isPro, sharesRemaining } from "../lib/plan";
+import { FREE_WHATSAPP_PHOTO_SHARES, isPro, sharesRemaining } from "../lib/plan";
+import { LimitBar } from "./ProGate";
 import { getThemeColors } from "../theme";
 import { ActionButtonPair } from "./Button";
 import { ToastViewport } from "./Toast";
@@ -41,11 +42,8 @@ export function ShareProductModal({ product, isDark, onClose }: Readonly<Props>)
   const cover = product.photos[0];
   let shareHint = "A foto principal do produto vai anexada.";
   if (!cover?.path) shareHint = "Este produto não tem foto, então só o texto será enviado.";
-  else if (!isPro(currentStore?.plan) && remaining > 0)
-    shareHint = `A foto vai anexada. Restam ${remaining} compartilhamentos com foto este mês no plano gratuito.`;
-  else if (!isPro(currentStore?.plan))
-    shareHint =
-      "Você usou os 10 compartilhamentos com foto deste mês. Agora vai só o texto; no Pro é sem limite.";
+  else if (!isPro(currentStore?.plan) && remaining > 0) shareHint = "A foto vai anexada.";
+  else if (!isPro(currentStore?.plan)) shareHint = "Limite do mês atingido: agora vai só o texto.";
   const coverUrl = cover?.url;
 
   async function coverFileUri(): Promise<string | undefined> {
@@ -153,6 +151,15 @@ export function ShareProductModal({ product, isDark, onClose }: Readonly<Props>)
           <Text className="mt-2 text-base" style={{ color: colors.muted }}>
             {shareHint}
           </Text>
+          {!isPro(currentStore?.plan) && cover?.path ? (
+            <View className="mt-3">
+              <LimitBar
+                used={FREE_WHATSAPP_PHOTO_SHARES - remaining}
+                limit={FREE_WHATSAPP_PHOTO_SHARES}
+                label="compartilhamentos com foto este mês"
+              />
+            </View>
+          ) : null}
           <TextInput
             accessibilityLabel="Texto da mensagem"
             value={message}

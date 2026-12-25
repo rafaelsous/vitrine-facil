@@ -24,7 +24,18 @@ investido em mercadorias, financeiro completo e várias lojas. Lojas
 existentes viraram Pro na migration para ninguém perder o que já usa;
 lojas novas nascem Pro durante o teste fechado (migration `0016`, para o testador não bater nos limites sem caminho para assinar; quando produção e cobrança entrarem, uma migration curta volta o padrão para gratuito e os testadores permanecem Pro). Quem já tem mais que o limite não perde
 nada — só não cadastra além dele. Sem a `0015`, o app trata a loja
-como Pro (nada trava) até a migration ser aplicada.
+como Pro (nada trava) até a migration ser aplicada. Recurso do Pro
+não vira textão nem erro: fica no lugar dele, com aparência
+desativada e selo violeta **PRO** (cadeado); tocar abre uma folha
+curta padronizada (folha inferior em modal na raiz, mesma altura e
+margens em todas as telas, altura do conteúdo e botão sempre visível;
+sair da tela fecha e voltar não reabre) com uma frase do benefício
+e os benefícios em tópicos. Na Conta, seção com selo PRO (catálogo,
+exportação) abre essa folha direto no toque do título, sem expandir
+dropdown nem segunda indicação dentro. O
+investido no gratuito aparece com valores borrados e selo, sem
+quebrar o layout da Home; limites têm barrinha discreta ("14 de 20
+produtos", compartilhamentos com foto do mês).
 
 ## Funcionalidades
 

@@ -1,5 +1,5 @@
 import { isPro } from "../lib/plan";
-import { ProNotice } from "../components/ProNotice";
+import { ProLockedButton, ProLockedRow, useProSheet } from "../components/ProGate";
 import { useMemo, useState } from "react";
 import { FlatList, ScrollView, Text, View } from "react-native";
 import { Link2, SlidersHorizontal } from "lucide-react-native";
@@ -265,6 +265,7 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
   const [endDate, setEndDate] = useState<Date | null>(null);
   // Tipos marcados no filtro; vazio = entradas e saídas.
   const [typeFilter, setTypeFilter] = useState<EntryType[]>([]);
+  const proSheet = useProSheet();
   const tour = useScreenTour("financeiro", {
     navigation,
     blocked: !isStoreDataReady || open,
@@ -432,8 +433,19 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
     );
   }
 
+  const financeProFeature = {
+    title: "Financeiro completo",
+    phrase: "Lance despesas e entradas e filtre por período e tipo.",
+  };
   let bottomAction: React.ReactNode = (
-    <ProNotice title="Lançamento manual e filtros são do plano Pro" />
+    <View className="flex-row gap-3">
+      <View style={{ flex: 1 }}>
+        <ProLockedButton label="+ Despesa" feature={financeProFeature} onPress={proSheet.showPro} />
+      </View>
+      <View style={{ flex: 1 }}>
+        <ProLockedButton label="+ Entrada" feature={financeProFeature} onPress={proSheet.showPro} />
+      </View>
+    </View>
   );
   if (open)
     bottomAction = (
@@ -533,6 +545,15 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
             <MonthSummaryCard summary={monthSummary} />
           </TourTarget>
 
+          {!pro && entries.length > 0 && (
+            <View className="mb-3">
+              <ProLockedRow
+                title="Filtros"
+                feature={financeProFeature}
+                onPress={proSheet.showPro}
+              />
+            </View>
+          )}
           {pro && entries.length > 0 && (
             <TourTarget tour={tour} step={2}>
               <CollapsibleSection
@@ -639,6 +660,7 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
       {/* Ação primária fixa inferior, padrão das telas de lista. */}
       <BottomActionBar>{bottomAction}</BottomActionBar>
       {tour.element}
+      {proSheet.element}
     </Screen>
   );
 }

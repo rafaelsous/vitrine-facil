@@ -28,5 +28,13 @@ export function sharesRemaining(
   const used = month === monthKey(now) ? (count ?? 0) : 0;
   return Math.max(0, FREE_WHATSAPP_PHOTO_SHARES - used);
 }
-export const PRO_MESSAGE =
-  "Este recurso faz parte do plano Pro. No Pro você tem produtos ilimitados, até 5 fotos, catálogo por link, código de barras, exportação, recibo em PDF e compartilhamento com foto sem limite.";
+/** Benefícios do Pro em tópicos curtos, para a folha do gate visual. */
+export const PRO_BENEFITS = [
+  "Produtos ilimitados e até 5 fotos por produto",
+  "Catálogo por link com pedido no WhatsApp",
+  "Código de barras, etiqueta e leitura na venda",
+  "Exportação em CSV e recibo em PDF",
+  "Investido em mercadorias e financeiro completo",
+  "Compartilhamento com foto sem limite",
+  "Mais de uma loja",
+] as const;

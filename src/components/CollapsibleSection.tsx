@@ -22,6 +22,28 @@ import { useApp } from "../store/AppStore";
  * seção no meio do uso. Sem contexto de navegação (testes/preview),
  * só abre e fecha pelo título.
  */
+function sectionSummary(
+  summary: string | undefined,
+  highlighted: boolean,
+  colors: ReturnType<typeof getThemeColors>,
+) {
+  if (!summary) return <View className="flex-1" />;
+  return (
+    <Text
+      numberOfLines={1}
+      className="flex-1 text-sm"
+      style={{ color: highlighted ? colors.text : colors.muted }}
+    >
+      {summary}
+    </Text>
+  );
+}
+
+function sectionHeaderLabel(title: string, open: boolean, locked: boolean) {
+  if (locked) return `${title}. Recurso do plano Pro.`;
+  return `${title}. ${open ? "Toque para ocultar as opções." : "Toque para exibir as opções."}`;
+}
+
 export function CollapsibleSection({
   title,
   summary,
@@ -29,6 +51,8 @@ export function CollapsibleSection({
   compact = false,
   highlighted = false,
   icon,
+  badge,
+  onLockedPress,
   onOpenChange,
   children,
 }: Readonly<{
@@ -47,6 +71,10 @@ export function CollapsibleSection({
   highlighted?: boolean;
   /** Ícone exibido antes do título, dentro de círculo da marca. */
   icon?: ReactNode;
+  /** Selo ao lado do título (ex.: PRO). */
+  badge?: ReactNode;
+  /** Seção travada (ex.: Pro): toque no título chama isto em vez de abrir. */
+  onLockedPress?: () => void;
   /** Avisa abertura/fechamento (ex.: resetar seleção ao fechar). */
   onOpenChange?: (open: boolean) => void;
   children: ReactNode;
@@ -97,6 +125,12 @@ export function CollapsibleSection({
   }, [navigation]);
 
   const Chevron = open ? ChevronUp : ChevronDown;
+  const headerPress = onLockedPress ?? (() => changeOpen(!openRef.current));
+  const summaryNode = sectionSummary(summary, highlighted, colors);
+  const chevron = onLockedPress ? null : (
+    <Chevron color={highlighted ? colors.primaryText : colors.muted} size={24} />
+  );
+  const headerLabel = sectionHeaderLabel(title, open, Boolean(onLockedPress));
   return (
     <View
       className={highlighted ? "mb-3 rounded-3xl border-2 px-4 py-1" : undefined}
@@ -108,9 +142,10 @@ export function CollapsibleSection({
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${title}. ${open ? "Toque para ocultar as opções." : "Toque para exibir as opções."}`}
-        accessibilityState={{ expanded: open }}
-        onPress={() => changeOpen(!openRef.current)}
+        accessibilityLabel={headerLabel}
+        accessibilityHint={onLockedPress ? "Toque para ver o que o plano Pro libera" : undefined}
+        accessibilityState={onLockedPress ? undefined : { expanded: open }}
+        onPress={headerPress}
         android_ripple={{ color: colors.selectedSurface }}
         className={`${compact ? "min-h-[48px] py-1" : "min-h-[52px] py-2"} flex-row items-center gap-2`}
       >
@@ -124,25 +159,16 @@ export function CollapsibleSection({
         ) : null}
         <Text
           accessibilityRole="header"
-          className={compact ? "text-lg font-bold" : "text-xl font-bold"}
+          className={`${compact ? "text-lg" : "text-xl"} shrink font-bold`}
           style={{ color: colors.text }}
         >
           {title}
         </Text>
-        {summary ? (
-          <Text
-            numberOfLines={1}
-            className="flex-1 text-sm"
-            style={{ color: highlighted ? colors.text : colors.muted }}
-          >
-            {summary}
-          </Text>
-        ) : (
-          <View className="flex-1" />
-        )}
-        <Chevron color={highlighted ? colors.primaryText : colors.muted} size={24} />
+        {badge}
+        {summaryNode}
+        {chevron}
       </Pressable>
-      {open ? children : null}
+      {open && !onLockedPress ? children : null}
     </View>
   );
 }

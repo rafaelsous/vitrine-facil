@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { isPro } from "../lib/plan";
-import { ProNotice } from "../components/ProNotice";
+import { BlurredValue, ProBadge, useProSheet } from "../components/ProGate";
 import { Pressable, Text, View } from "react-native";
 import {
   ChevronRight,
@@ -48,6 +48,7 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
   } = useApp();
   const colors = getThemeColors(isDark);
   const [scrollToTopSignal, setScrollToTopSignal] = useState(0);
+  const proSheet = useProSheet();
   const tour = useScreenTour("inicio", {
     navigation,
     blocked: !isStoreDataReady || Boolean(storeDataError),
@@ -246,17 +247,25 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
         </TourTarget>
 
         <TourTarget tour={tour} step={3}>
-          {isPro(currentStore?.plan) ? (
-            <InventoryCard
-              inventory={inventory}
-              accessibilityLabel={inventoryLabel}
-              valuesHidden={valuesHidden}
-              isDark={isDark}
-              onPress={() => navigation.navigate("Produtos")}
-            />
-          ) : (
-            <ProNotice title="Investido em mercadorias é do plano Pro" />
-          )}
+          <InventoryCard
+            inventory={inventory}
+            accessibilityLabel={
+              isPro(currentStore?.plan)
+                ? inventoryLabel
+                : "Investido em mercadorias. Recurso do plano Pro."
+            }
+            valuesHidden={valuesHidden}
+            isDark={isDark}
+            locked={!isPro(currentStore?.plan)}
+            onPress={() =>
+              isPro(currentStore?.plan)
+                ? navigation.navigate("Produtos")
+                : proSheet.showPro({
+                    title: "Investido em mercadorias",
+                    phrase: "Veja quanto você tem em mercadorias e quanto pode faturar.",
+                  })
+            }
+          />
         </TourTarget>
 
         <View className="mb-5 flex-row gap-3">
@@ -310,6 +319,7 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
         </View>
       </View>
       {tour.element}
+      {proSheet.element}
     </Screen>
   );
 }
@@ -382,17 +392,24 @@ function ValuesVisibilityToggle({
 }
 
 /** Card do total investido em mercadorias (custo × estoque). */
+function inventoryDisplay(locked: boolean, valuesHidden: boolean, value: number) {
+  if (locked) return <BlurredValue />;
+  return valuesHidden ? HIDDEN_VALUE : money(value);
+}
+
 function InventoryCard({
   inventory,
   accessibilityLabel,
   valuesHidden,
   isDark,
+  locked = false,
   onPress,
 }: Readonly<{
   inventory: InventoryValue;
   accessibilityLabel: string;
   valuesHidden: boolean;
   isDark: boolean;
+  locked?: boolean;
   onPress: () => void;
 }>) {
   const colors = getThemeColors(isDark);
@@ -406,28 +423,28 @@ function InventoryCard({
     >
       <Card className="mb-5">
         <View className="flex-row items-center justify-between gap-3">
-          <View className="flex-row items-center gap-2">
+          <View className="min-w-0 flex-1 flex-row items-center gap-2">
             <PackageSearch color={colors.primaryText} size={22} />
-            <Text className="text-base font-semibold" style={{ color: colors.text }}>
+            <Text className="shrink text-base font-semibold" style={{ color: colors.text }}>
               Investido em mercadorias
             </Text>
           </View>
-          <ChevronRight color={colors.muted} size={22} />
+          {locked ? <ProBadge /> : <ChevronRight color={colors.muted} size={22} />}
         </View>
         {/* Mesmo destaque dos cards Saldo e Total a receber. Os dois
             valores se diferenciam pela cor — investido no violeta da
             marca, potencial no verde de entrada — sempre com rótulo,
             para não depender só da cor. Tokens AA nos dois temas. */}
         <Text className="mt-2 text-3xl font-bold" style={{ color: colors.primaryText }}>
-          {valuesHidden ? HIDDEN_VALUE : money(inventory.invested)}
+          {inventoryDisplay(locked, valuesHidden, inventory.invested)}
         </Text>
         <Text className="mt-1 text-base leading-6" style={{ color: colors.muted }}>
           Potencial de venda:{" "}
           <Text className="text-xl font-bold" style={{ color: colors.success }}>
-            {valuesHidden ? HIDDEN_VALUE : money(inventory.potentialRevenue)}
+            {inventoryDisplay(locked, valuesHidden, inventory.potentialRevenue)}
           </Text>
         </Text>
-        {inventory.productsWithoutCost > 0 ? (
+        {!locked && inventory.productsWithoutCost > 0 ? (
           <Text className="mt-1 text-base leading-6" style={{ color: colors.muted }}>
             {inventory.productsWithoutCost}{" "}
             {inventory.productsWithoutCost === 1

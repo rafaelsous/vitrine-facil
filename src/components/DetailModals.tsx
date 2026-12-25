@@ -34,7 +34,7 @@ import { ActionButtonPair, Button, offlineReason } from "./Button";
 import { ProductThumbnail } from "./ProductThumbnail";
 import { CachedImage } from "./CachedImage";
 import { isPro } from "../lib/plan";
-import { ProNotice } from "./ProNotice";
+import { ProLockedButton, ProLockedRow, useProSheet } from "./ProGate";
 import { ShareProductModal } from "./ShareProductModal";
 import { ToastViewport } from "./Toast";
 import { ModalKeyboardContainer } from "./AppKeyboardAvoidingView";
@@ -343,8 +343,21 @@ function ProductBarcodeSection({
   const offline = isOnline === false;
   const [labelQuantity, setLabelQuantity] = useState(12);
   const [labelBusy, setLabelBusy] = useState(false);
+  const proSheet = useProSheet();
   if (!isPro(currentStore?.plan))
-    return <ProNotice title="Código de barras e etiqueta são do plano Pro" />;
+    return (
+      <>
+        <ProLockedRow
+          title="Código de barras e etiqueta"
+          feature={{
+            title: "Código de barras e etiqueta",
+            phrase: "Leia, gere código interno e imprima etiquetas.",
+          }}
+          onPress={proSheet.showPro}
+        />
+        {proSheet.element}
+      </>
+    );
 
   const generateInternalCode = async () => {
     const code = nextInternalBarcode(products);
@@ -840,6 +853,7 @@ export function SaleDetailModal({
   const [editFeedback, setEditFeedback] = useState<string | null>(null);
   const [receiptBusy, setReceiptBusy] = useState(false);
   const [receiptFeedback, setReceiptFeedback] = useState<string | null>(null);
+  const proSheet = useProSheet();
   // Cada abertura recomeça limpa: formulário de pagamento fechado,
   // sem avisos da abertura anterior e sem sinal de rolar para o fim
   // (o componente continua montado com sale=undefined entre aberturas,
@@ -1039,8 +1053,16 @@ export function SaleDetailModal({
             onPress={() => void shareReceipt()}
           />
         ) : (
-          <ProNotice title="Recibo em PDF é do plano Pro" />
+          <ProLockedButton
+            label="Compartilhar recibo em PDF"
+            feature={{
+              title: "Recibo em PDF",
+              phrase: "Envie o recibo da venda em PDF pelo WhatsApp.",
+            }}
+            onPress={proSheet.showPro}
+          />
         )}
+        {proSheet.element}
       </View>
       {receiptFeedback ? (
         <View

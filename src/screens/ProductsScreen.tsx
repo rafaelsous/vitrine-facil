@@ -31,8 +31,15 @@ import { errorMessage, notifyError, notifySuccess, notifyWarning } from "../lib/
 import { confirmAction } from "../lib/confirm";
 import { dismissKeyboard } from "../lib/keyboard";
 import { pickProductPhotosFromGallery, takeProductPhoto } from "../lib/productPhotos";
-import { canAddProduct, isPro, photoLimit, PRO_MESSAGE } from "../lib/plan";
-import { ProNotice } from "../components/ProNotice";
+import { canAddProduct, FREE_PRODUCT_LIMIT, isPro, photoLimit } from "../lib/plan";
+import {
+  BlurredValue,
+  LimitBar,
+  ProBadge,
+  ProLockedRow,
+  useProSheet,
+  type ProFeature,
+} from "../components/ProGate";
 import { ProductPhotosField, type PhotoDraft } from "../components/ProductPhotosField";
 import { ProductThumbnail } from "../components/ProductThumbnail";
 import { ModalKeyboardContainer } from "../components/AppKeyboardAvoidingView";
@@ -204,12 +211,17 @@ function stockAlertLabel(isNegative: boolean, isOut: boolean): string {
   return isOut ? "Esgotado" : "Estoque baixo";
 }
 
-function planGate(pro: boolean, node: React.ReactNode, title: string) {
+function planGate(
+  pro: boolean,
+  node: React.ReactNode,
+  feature: ProFeature,
+  showPro: (feature: ProFeature) => void,
+) {
   return pro ? (
     node
   ) : (
     <View className="mb-4">
-      <ProNotice title={title} />
+      <ProLockedRow title={feature.title} feature={feature} onPress={showPro} />
     </View>
   );
 }
@@ -226,9 +238,47 @@ function appendPhotos(current: PhotoDraft[], uris: string[], limit: number) {
 }
 
 function productLimitReached(plan: "free" | "pro" | undefined, count: number) {
-  if (canAddProduct(plan, count)) return false;
-  notifyError(`Você atingiu 20 produtos do plano gratuito. ${PRO_MESSAGE}`);
-  return true;
+  return !canAddProduct(plan, count);
+}
+
+function InvestedSummary({
+  pro,
+  invested,
+  potential,
+  colors,
+}: Readonly<{
+  pro: boolean;
+  invested: number;
+  potential: number;
+  colors: ReturnType<typeof getThemeColors>;
+}>) {
+  return (
+    <View
+      accessible
+      accessibilityLabel={
+        pro
+          ? `Investido em mercadorias: ${money(invested)}. Valor potencial de venda: ${money(potential)}.`
+          : "Investido em mercadorias. Recurso do plano Pro."
+      }
+      className="mb-2"
+    >
+      <View className="flex-row items-center gap-2">
+        <Text className="shrink text-base leading-6" style={{ color: colors.muted }}>
+          Investido em mercadorias:{" "}
+          <Text className="font-bold" style={{ color: colors.primaryText }}>
+            {pro ? money(invested) : <BlurredValue />}
+          </Text>
+        </Text>
+        {!pro && <ProBadge />}
+      </View>
+      <Text className="text-base leading-6" style={{ color: colors.muted }}>
+        Potencial de venda:{" "}
+        <Text className="font-bold" style={{ color: colors.primaryText }}>
+          {pro ? money(potential) : <BlurredValue />}
+        </Text>
+      </Text>
+    </View>
+  );
 }
 
 export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavigation }>) {
@@ -276,6 +326,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
   const [showVariantCodes, setShowVariantCodes] = useState(false);
   // Leitor aberto para o produto ("product") ou para um tamanho (rótulo).
   const [scannerTarget, setScannerTarget] = useState<string>();
+  const proSheet = useProSheet();
   const tour = useScreenTour("produtos", {
     navigation,
     blocked:
@@ -345,7 +396,13 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
   });
 
   const startNew = () => {
-    if (productLimitReached(currentStore?.plan, products.length)) return;
+    if (productLimitReached(currentStore?.plan, products.length)) {
+      proSheet.showPro({
+        title: "Produtos ilimitados",
+        phrase: `Você chegou aos ${FREE_PRODUCT_LIMIT} produtos do plano gratuito.`,
+      });
+      return;
+    }
     reset();
     setOpen(true);
   };
@@ -680,6 +737,12 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
         </Title>
       )}
 
+      {!open && !isPro(currentStore?.plan) && (
+        <View className="mb-3">
+          <LimitBar used={products.length} limit={FREE_PRODUCT_LIMIT} label="produtos" />
+        </View>
+      )}
+
       {open ? (
         /* Formulário em modo foco: rola no espaço da lista e a barra
            inferior vira Salvar/Cancelar, sempre alcançável. */
@@ -777,7 +840,11 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
                   </View>
                 </View>
               </>,
-              "Código de barras é do plano Pro",
+              {
+                title: "Código de barras",
+                phrase: "Leia, gere código interno e imprima etiquetas.",
+              },
+              proSheet.showPro,
             )}
             <Field
               label="Preço de venda (R$)"
@@ -891,24 +958,12 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
           </TourTarget>
           {products.length > 0 && (
             <TourTarget tour={tour} step={3}>
-              <View
-                accessible
-                accessibilityLabel={`Investido em mercadorias: ${money(inventory.invested)}. Valor potencial de venda: ${money(inventory.potentialRevenue)}.`}
-                className="mb-2"
-              >
-                <Text className="text-base leading-6" style={{ color: colors.muted }}>
-                  Investido em mercadorias:{" "}
-                  <Text className="font-bold" style={{ color: colors.primaryText }}>
-                    {money(inventory.invested)}
-                  </Text>
-                </Text>
-                <Text className="text-base leading-6" style={{ color: colors.muted }}>
-                  Potencial de venda:{" "}
-                  <Text className="font-bold" style={{ color: colors.primaryText }}>
-                    {money(inventory.potentialRevenue)}
-                  </Text>
-                </Text>
-              </View>
+              <InvestedSummary
+                pro={isPro(currentStore?.plan)}
+                invested={inventory.invested}
+                potential={inventory.potentialRevenue}
+                colors={colors}
+              />
             </TourTarget>
           )}
           <ListCountLabel
@@ -972,6 +1027,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
         )}
       </BottomActionBar>
       {tour.element}
+      {proSheet.element}
 
       <ProductDetailModal
         product={products.find((item) => item.id === detailProductId)}

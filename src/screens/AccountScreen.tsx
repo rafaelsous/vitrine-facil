@@ -31,8 +31,8 @@ import {
   type BlurNavigation,
 } from "../components/UI";
 import { StoreLogoPicker } from "../components/StoreLogoPicker";
-import { isPro, PRO_MESSAGE } from "../lib/plan";
-import { ProNotice } from "../components/ProNotice";
+import { isPro } from "../lib/plan";
+import { ProBadge, ProLockedButton, useProSheet, type ProFeature } from "../components/ProGate";
 import { CatalogSection } from "../components/CatalogSection";
 import { TourTarget, useScreenTour, type TourNavigation } from "../components/TourOverlay";
 
@@ -177,10 +177,12 @@ const DEFAULT_EXPORTS: ExportKind[] = [];
 function ExportDataSection({
   colors,
   onBusyChange,
+  showPro,
   resetSignal = 0,
 }: Readonly<{
   colors: ThemeColors;
   onBusyChange: (busy: boolean) => void;
+  showPro: (feature: ProFeature) => void;
   /** Incrementar reseta a seleção (sair da aba Conta). */
   resetSignal?: number;
 }>) {
@@ -199,8 +201,17 @@ function ExportDataSection({
   if (!currentStore) return null;
   if (!isPro(currentStore.plan))
     return (
-      <CollapsibleSection title="Exportar dados da loja" summary="Plano Pro">
-        <ProNotice title="Exportação é do plano Pro" />
+      <CollapsibleSection
+        title="Exportar dados da loja"
+        badge={<ProBadge />}
+        onLockedPress={() =>
+          showPro({
+            title: "Exportação em CSV",
+            phrase: "Baixe produtos, clientes, vendas e financeiro em planilha.",
+          })
+        }
+      >
+        {null}
       </CollapsibleSection>
     );
   const csvContent = (kind: ExportKind, today: Date) =>
@@ -367,26 +378,92 @@ function ExportDataSection({
   );
 }
 
-function CatalogOrNotice(props: {
-  store: NonNullable<ReturnType<typeof useApp>["currentStore"]>;
-  userId?: string;
-  onSave: (settings: never) => Promise<string | undefined>;
-}) {
-  if (!isPro(props.store.plan)) return <ProNotice title="Catálogo por link é do plano Pro" />;
+function storeLimitReached(stores: { plan?: string }[], plan?: string) {
+  return stores.length >= 1 && !isPro(plan as never);
+}
+
+function NewStoreButton({
+  locked,
+  offline,
+  onPress,
+  showPro,
+}: Readonly<{
+  locked: boolean;
+  offline: boolean;
+  onPress: () => void;
+  showPro: (feature: { title: string; phrase: string }) => void;
+}>) {
+  if (locked)
+    return (
+      <ProLockedButton
+        label="+ Cadastrar outra loja"
+        feature={{
+          title: "Mais de uma loja",
+          phrase: "O plano gratuito tem 1 loja. No Pro, quantas precisar.",
+        }}
+        onPress={showPro}
+      />
+    );
   return (
-    <CatalogSection
-      key={props.store.id}
-      store={props.store}
-      canEdit={props.userId === props.store.userId}
-      onSave={props.onSave as never}
+    <Button
+      label="+ Cadastrar outra loja"
+      onPress={onPress}
+      secondary
+      disabled={offline}
+      disabledReason={offlineReason(offline)}
     />
   );
 }
 
-function storeLimitReached(stores: { plan?: string }[], plan?: string) {
-  if (stores.length < 1 || isPro(plan as never)) return false;
-  notifyError(`O plano gratuito tem 1 loja. ${PRO_MESSAGE}`);
-  return true;
+function CatalogAndExportSections(props: {
+  tour: ReturnType<typeof useScreenTour>;
+  store: NonNullable<ReturnType<typeof useApp>["currentStore"]>;
+  userId?: string;
+  catalogSummary: string;
+  colors: ThemeColors;
+  onSaveCatalog: (settings: never) => Promise<string | undefined>;
+  onExportBusyChange: (busy: boolean) => void;
+  exportResetSignal: number;
+  showPro: (feature: ProFeature) => void;
+}) {
+  const pro = isPro(props.store.plan);
+  return (
+    <>
+      <TourTarget tour={props.tour} step={1} style={{ marginTop: 24 }}>
+        <CollapsibleSection
+          title="Catálogo por link"
+          summary={pro ? props.catalogSummary : undefined}
+          badge={pro ? undefined : <ProBadge />}
+          onLockedPress={
+            pro
+              ? undefined
+              : () =>
+                  props.showPro({
+                    title: "Catálogo por link",
+                    phrase: "Sua vitrine online com pedido direto no WhatsApp.",
+                  })
+          }
+        >
+          {pro ? (
+            <CatalogSection
+              key={props.store.id}
+              store={props.store}
+              canEdit={props.userId === props.store.userId}
+              onSave={props.onSaveCatalog as never}
+            />
+          ) : null}
+        </CollapsibleSection>
+      </TourTarget>
+      <TourTarget tour={props.tour} step={2} style={{ marginTop: 24 }}>
+        <ExportDataSection
+          colors={props.colors}
+          onBusyChange={props.onExportBusyChange}
+          showPro={props.showPro}
+          resetSignal={props.exportResetSignal}
+        />
+      </TourTarget>
+    </>
+  );
 }
 
 export function AccountScreen({
@@ -417,6 +494,7 @@ export function AccountScreen({
   const [nameError, setNameError] = useState<string>();
   const [exportBusy, setExportBusy] = useState(false);
   const [exportResetSignal, setExportResetSignal] = useState(0);
+  const proSheet = useProSheet();
   const tour = useScreenTour("conta", {
     navigation,
     blocked: open || exportBusy,
@@ -446,7 +524,13 @@ export function AccountScreen({
   }, [navigation]);
 
   const startNewStore = () => {
-    if (storeLimitReached(stores, currentStore?.plan)) return;
+    if (storeLimitReached(stores, currentStore?.plan)) {
+      proSheet.showPro({
+        title: "Mais de uma loja",
+        phrase: "O plano gratuito tem 1 loja. No Pro, quantas precisar.",
+      });
+      return;
+    }
     resetForm();
     setOpen(true);
     scrollToForm();
@@ -677,36 +761,27 @@ export function AccountScreen({
           );
         })
       )}
-      {!open && stores.length > 0 && (
-        <Button
-          label="+ Cadastrar outra loja"
+      {!open && stores.length > 0 ? (
+        <NewStoreButton
+          locked={storeLimitReached(stores, currentStore?.plan)}
+          offline={offline}
           onPress={startNewStore}
-          secondary
-          disabled={offline}
-          disabledReason={offlineReason(offline)}
+          showPro={proSheet.showPro}
         />
-      )}
-
-      {currentStore ? (
-        <TourTarget tour={tour} step={1} style={{ marginTop: 24 }}>
-          <CollapsibleSection title="Catálogo por link" summary={catalogSummary}>
-            <CatalogOrNotice
-              store={currentStore}
-              userId={currentUser?.id}
-              onSave={(settings) => updateCatalogSettings(currentStore.id, settings)}
-            />
-          </CollapsibleSection>
-        </TourTarget>
       ) : null}
 
       {currentStore ? (
-        <TourTarget tour={tour} step={2} style={{ marginTop: 24 }}>
-          <ExportDataSection
-            colors={colors}
-            onBusyChange={setExportBusy}
-            resetSignal={exportResetSignal}
-          />
-        </TourTarget>
+        <CatalogAndExportSections
+          tour={tour}
+          store={currentStore}
+          userId={currentUser?.id}
+          catalogSummary={catalogSummary}
+          colors={colors}
+          onSaveCatalog={(settings) => updateCatalogSettings(currentStore.id, settings)}
+          onExportBusyChange={setExportBusy}
+          exportResetSignal={exportResetSignal}
+          showPro={proSheet.showPro}
+        />
       ) : null}
 
       <TourTarget tour={tour} step={3}>
@@ -748,6 +823,7 @@ export function AccountScreen({
         />
       </View>
       {tour.element}
+      {proSheet.element}
     </Screen>
   );
 }

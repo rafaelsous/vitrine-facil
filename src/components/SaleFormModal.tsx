@@ -68,6 +68,7 @@ import {
 } from "../lib/saleCart";
 import { errorMessage, notifyError, notifySuccess, notifyWarning } from "../lib/toast";
 import { isPro } from "../lib/plan";
+import { ProLockedButton, useProSheet } from "./ProGate";
 import { Product, Sale, useApp } from "../store/AppStore";
 import { getThemeColors } from "../theme";
 
@@ -454,21 +455,32 @@ function SaleFormHeader({
 }>) {
   const colors = getThemeColors(isDark);
   const { currentStore } = useApp();
+  const proSheet = useProSheet();
   return (
     <>
       <Text className="mb-3 text-base" style={{ color: colors.muted }}>
         Toque nos produtos ou leia o código de barras para adicionar à venda (pode ser mais de um)
       </Text>
-      {isPro(currentStore?.plan) ? (
-        <View className="mb-3">
+      <View className="mb-3">
+        {isPro(currentStore?.plan) ? (
           <Button
             label="Ler código"
             accessibilityLabel="Ler código de barras para adicionar à venda"
             secondary
             onPress={onScanCode}
           />
-        </View>
-      ) : null}
+        ) : (
+          <ProLockedButton
+            label="Ler código"
+            feature={{
+              title: "Leitura de código de barras",
+              phrase: "Aponte a câmera e o produto entra na venda.",
+            }}
+            onPress={proSheet.showPro}
+          />
+        )}
+      </View>
+      {proSheet.element}
       <View
         className="mb-3 min-h-[56px] flex-row items-center rounded-3xl border px-4"
         style={{ backgroundColor: colors.surface, borderColor: colors.inputBorder }}
