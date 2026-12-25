@@ -31,6 +31,8 @@ import { errorMessage, notifyError, notifySuccess, notifyWarning } from "../lib/
 import { confirmAction } from "../lib/confirm";
 import { dismissKeyboard } from "../lib/keyboard";
 import { pickProductPhotosFromGallery, takeProductPhoto } from "../lib/productPhotos";
+import { canAddProduct, isPro, photoLimit, PRO_MESSAGE } from "../lib/plan";
+import { ProNotice } from "../components/ProNotice";
 import { ProductPhotosField, type PhotoDraft } from "../components/ProductPhotosField";
 import { ProductThumbnail } from "../components/ProductThumbnail";
 import { ModalKeyboardContainer } from "../components/AppKeyboardAvoidingView";
@@ -202,9 +204,44 @@ function stockAlertLabel(isNegative: boolean, isOut: boolean): string {
   return isOut ? "Esgotado" : "Estoque baixo";
 }
 
+function planGate(pro: boolean, node: React.ReactNode, title: string) {
+  return pro ? (
+    node
+  ) : (
+    <View className="mb-4">
+      <ProNotice title={title} />
+    </View>
+  );
+}
+
+function showInvested(count: number, plan: "free" | "pro" | undefined) {
+  return count > 0 && isPro(plan);
+}
+
+function appendPhotos(current: PhotoDraft[], uris: string[], limit: number) {
+  return [
+    ...current,
+    ...uris.map((uri, index) => ({ key: `${uri}-${Date.now()}-${index}`, uri })),
+  ].slice(0, Math.max(limit, current.length));
+}
+
+function productLimitReached(plan: "free" | "pro" | undefined, count: number) {
+  if (canAddProduct(plan, count)) return false;
+  notifyError(`Você atingiu 20 produtos do plano gratuito. ${PRO_MESSAGE}`);
+  return true;
+}
+
 export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavigation }>) {
-  const { products, addProduct, updateProduct, deleteProduct, isDark, isStoreDataReady, isOnline } =
-    useApp();
+  const {
+    products,
+    addProduct,
+    updateProduct,
+    deleteProduct,
+    isDark,
+    isStoreDataReady,
+    isOnline,
+    currentStore,
+  } = useApp();
   const offline = isOnline === false;
   const colors = getThemeColors(isDark);
   const [open, setOpen] = useState(false);
@@ -308,6 +345,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
   });
 
   const startNew = () => {
+    if (productLimitReached(currentStore?.plan, products.length)) return;
     reset();
     setOpen(true);
   };
@@ -356,10 +394,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
   };
 
   const addPhotos = (uris: string[]) =>
-    setPhotoDrafts((current) => [
-      ...current,
-      ...uris.map((uri, index) => ({ key: `${uri}-${Date.now()}-${index}`, uri })),
-    ]);
+    setPhotoDrafts((current) => appendPhotos(current, uris, photoLimit(currentStore?.plan)));
 
   const handleGallery = async () => {
     try {
@@ -703,41 +738,47 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
               placeholder="Ex.: Azul"
               helperText="Opcional"
             />
-            <Field
-              label="Código de barras"
-              value={barcode}
-              onChangeText={(value) => setBarcode(normalizeBarcode(value))}
-              placeholder="Leia com a câmera ou digite"
-              helperText={
-                eanCheckDigitWarning(barcode) ??
-                "Opcional. Sem código de fábrica? Gere um código interno e imprima a etiqueta no detalhe do produto."
-              }
-              autoCapitalize="characters"
-              autoCorrect={false}
-            />
-            <View className="mb-4 flex-row gap-3">
-              <View style={{ flex: 1 }}>
-                <Button
-                  label="Ler código"
-                  accessibilityLabel="Ler código de barras com a câmera"
-                  secondary
-                  onPress={() => {
-                    dismissKeyboard();
-                    setScannerTarget("product");
-                  }}
-                />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Button
-                  label="Gerar interno"
-                  accessibilityLabel="Gerar código interno do produto"
-                  secondary
-                  onPress={() =>
-                    setBarcode(nextInternalBarcode(products, Object.values(variantBarcodes)))
+            {planGate(
+              isPro(currentStore?.plan),
+              <>
+                <Field
+                  label="Código de barras"
+                  value={barcode}
+                  onChangeText={(value) => setBarcode(normalizeBarcode(value))}
+                  placeholder="Leia com a câmera ou digite"
+                  helperText={
+                    eanCheckDigitWarning(barcode) ??
+                    "Opcional. Sem código de fábrica? Gere um código interno e imprima a etiqueta no detalhe do produto."
                   }
+                  autoCapitalize="characters"
+                  autoCorrect={false}
                 />
-              </View>
-            </View>
+                <View className="mb-4 flex-row gap-3">
+                  <View style={{ flex: 1 }}>
+                    <Button
+                      label="Ler código"
+                      accessibilityLabel="Ler código de barras com a câmera"
+                      secondary
+                      onPress={() => {
+                        dismissKeyboard();
+                        setScannerTarget("product");
+                      }}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Button
+                      label="Gerar interno"
+                      accessibilityLabel="Gerar código interno do produto"
+                      secondary
+                      onPress={() =>
+                        setBarcode(nextInternalBarcode(products, Object.values(variantBarcodes)))
+                      }
+                    />
+                  </View>
+                </View>
+              </>,
+              "Código de barras é do plano Pro",
+            )}
             <Field
               label="Preço de venda (R$)"
               value={price}
@@ -799,6 +840,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
               photos={photoDrafts}
               isDark={isDark}
               disabled={offline}
+              maxPhotos={photoLimit(currentStore?.plan)}
               onAddFromGallery={() => void handleGallery()}
               onAddFromCamera={() => void handleCamera()}
               onRemove={handleRemovePhoto}
@@ -819,7 +861,7 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
       ) : (
         <>
           <TourTarget tour={tour} step={1}>
-            {products.length > 0 && (
+            {showInvested(products.length, currentStore?.plan) && (
               <SearchField
                 value={query}
                 onChangeText={setQuery}

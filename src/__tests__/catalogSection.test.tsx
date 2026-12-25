@@ -17,6 +17,7 @@ const baseStore: Store = {
   catalogWhatsapp: null,
   catalogStockDisplay: "low",
   catalogAvailable: true,
+  plan: "pro" as const,
 };
 
 const enabledStore: Store = {

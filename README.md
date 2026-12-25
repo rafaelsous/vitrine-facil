@@ -10,6 +10,22 @@ O projeto foi desenvolvido como atividade extensionista de transformação
 digital: uma solução de baixo custo e replicável para pequenos comércios,
 validada com uma loja real como caso-piloto.
 
+## Planos (Fase 4, nosso lado)
+
+Plano gravado na loja (`stores.plan`, migration `0015`), ainda sem
+cobrança — a Play Billing entra depois da produção e só confirma o
+plano. **Gratuito:** 1 loja, 20 produtos, 1 foto por produto, estoque
+e variações, vendas/clientes/a prazo completos, financeiro com o
+resumo do mês (sem filtros nem lançamento manual) e 10
+compartilhamentos com foto no WhatsApp por mês (contador visível;
+depois vai só o texto). **Pro:** tudo ilimitado, 5 fotos, catálogo por
+link, código de barras e etiqueta, exportação CSV, recibo em PDF,
+investido em mercadorias, financeiro completo e várias lojas. Lojas
+existentes viraram Pro na migration para ninguém perder o que já usa;
+lojas novas nascem gratuitas. Quem já tem mais que o limite não perde
+nada — só não cadastra além dele. Sem a `0015`, o app trata a loja
+como Pro (nada trava) até a migration ser aplicada.
+
 ## Funcionalidades
 
 As telas de lista (Produtos, Vendas, Clientes e Financeiro) seguem o
@@ -473,6 +489,7 @@ No SQL Editor do seu projeto Supabase, execute as migrations **nesta ordem**:
 | 12    | `0012_product_barcodes.sql`          | Código de barras opcional no produto e na variante, único por loja em cada nível                                                                |
 | 13    | `0013_offline_sync.sql`              | Offline: idempotência de pagamento/movimentação, data do pagamento offline e venda já realizada sem recusa por estoque                          |
 | 14    | `0014_local_first_product_ids.sql`   | Local-first: produto e variações nascem com o ID gerado no aparelho (`save_product` idempotente na criação)                                     |
+| 15    | `0015_store_plans.sql`               | Fase 4: plano free/pro da loja (existentes viram Pro, novas nascem gratuitas) e contador mensal de compartilhamentos com foto no WhatsApp       |
 
 A migration `0014` (local-first) pode ser aplicada **antes ou depois**
 do app novo: o parâmetro novo de `save_product` tem default e o app

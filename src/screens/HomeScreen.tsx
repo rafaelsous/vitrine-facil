@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { isPro } from "../lib/plan";
+import { ProNotice } from "../components/ProNotice";
 import { Pressable, Text, View } from "react-native";
 import {
   ChevronRight,
@@ -244,13 +246,17 @@ export function HomeScreen({ navigation }: Readonly<Props>) {
         </TourTarget>
 
         <TourTarget tour={tour} step={3}>
-          <InventoryCard
-            inventory={inventory}
-            accessibilityLabel={inventoryLabel}
-            valuesHidden={valuesHidden}
-            isDark={isDark}
-            onPress={() => navigation.navigate("Produtos")}
-          />
+          {isPro(currentStore?.plan) ? (
+            <InventoryCard
+              inventory={inventory}
+              accessibilityLabel={inventoryLabel}
+              valuesHidden={valuesHidden}
+              isDark={isDark}
+              onPress={() => navigation.navigate("Produtos")}
+            />
+          ) : (
+            <ProNotice title="Investido em mercadorias é do plano Pro" />
+          )}
         </TourTarget>
 
         <View className="mb-5 flex-row gap-3">

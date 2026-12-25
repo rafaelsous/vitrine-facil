@@ -22,6 +22,7 @@ type Props = {
   onAddFromGallery: () => void;
   onAddFromCamera: () => void;
   onRemove: (photo: PhotoDraft) => void;
+  maxPhotos?: number;
 };
 
 /** Seção "Fotos do produto" do formulário: miniaturas, capa e remoção. */
@@ -32,10 +33,11 @@ export function ProductPhotosField({
   onAddFromGallery,
   onAddFromCamera,
   onRemove,
+  maxPhotos = MAX_PRODUCT_PHOTOS,
 }: Readonly<Props>) {
   const colors = getThemeColors(isDark);
-  const atLimit = photos.length >= MAX_PRODUCT_PHOTOS;
-  let footerText = `${photos.length} de ${MAX_PRODUCT_PHOTOS} fotos`;
+  const atLimit = photos.length >= maxPhotos;
+  let footerText = `${photos.length} de ${maxPhotos} fotos`;
   if (disabled) footerText = "Precisa de conexão para adicionar ou remover fotos.";
   else if (atLimit) footerText = "Limite de fotos atingido. Remova uma para trocar.";
   return (
@@ -44,7 +46,7 @@ export function ProductPhotosField({
         Fotos do produto
       </Text>
       <Text className="mb-3 text-sm" style={{ color: colors.muted }}>
-        Até {MAX_PRODUCT_PHOTOS} fotos. A primeira é a foto principal, exibida nas listas.
+        Até {maxPhotos} fotos. A primeira é a foto principal, exibida nas listas.
       </Text>
       {photos.length > 0 && (
         <ScrollView

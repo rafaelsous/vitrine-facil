@@ -33,6 +33,8 @@ import { getThemeColors } from "../theme";
 import { ActionButtonPair, Button, offlineReason } from "./Button";
 import { ProductThumbnail } from "./ProductThumbnail";
 import { CachedImage } from "./CachedImage";
+import { isPro } from "../lib/plan";
+import { ProNotice } from "./ProNotice";
 import { ShareProductModal } from "./ShareProductModal";
 import { ToastViewport } from "./Toast";
 import { ModalKeyboardContainer } from "./AppKeyboardAvoidingView";
@@ -341,6 +343,8 @@ function ProductBarcodeSection({
   const offline = isOnline === false;
   const [labelQuantity, setLabelQuantity] = useState(12);
   const [labelBusy, setLabelBusy] = useState(false);
+  if (!isPro(currentStore?.plan))
+    return <ProNotice title="Código de barras e etiqueta são do plano Pro" />;
 
   const generateInternalCode = async () => {
     const code = nextInternalBarcode(products);
@@ -828,6 +832,7 @@ export function SaleDetailModal({
   onRegisterPayment,
 }: Readonly<SaleDetailProps>) {
   const colors = getThemeColors(isDark);
+  const { currentStore } = useApp();
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [scrollToEndSignal, setScrollToEndSignal] = useState(0);
   // Aviso persistente na tela (além do toast), para o motivo de não
@@ -1026,12 +1031,16 @@ export function SaleDetailModal({
         </Text>
       )}
       <View className="mt-5">
-        <Button
-          label="Compartilhar recibo em PDF"
-          secondary
-          loading={receiptBusy}
-          onPress={() => void shareReceipt()}
-        />
+        {isPro(currentStore?.plan) ? (
+          <Button
+            label="Compartilhar recibo em PDF"
+            secondary
+            loading={receiptBusy}
+            onPress={() => void shareReceipt()}
+          />
+        ) : (
+          <ProNotice title="Recibo em PDF é do plano Pro" />
+        )}
       </View>
       {receiptFeedback ? (
         <View

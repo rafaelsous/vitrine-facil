@@ -7,7 +7,8 @@ import { isNativeShareMissing, loadNativeShare } from "../lib/nativeShare";
 import { buildProductShareMessage, isShareCancelled } from "../lib/shareProduct";
 import { ensureCachedImage } from "../lib/imageCache";
 import { notifyError, notifyWarning } from "../lib/toast";
-import type { Product } from "../store/AppStore";
+import { useApp, type Product } from "../store/AppStore";
+import { isPro, sharesRemaining } from "../lib/plan";
 import { getThemeColors } from "../theme";
 import { ActionButtonPair } from "./Button";
 import { ToastViewport } from "./Toast";
@@ -31,7 +32,20 @@ export function ShareProductModal({ product, isDark, onClose }: Readonly<Props>)
   const insets = useSafeAreaInsets();
   const [message, setMessage] = useState(() => buildProductShareMessage(product));
   const [sharing, setSharing] = useState(false);
+  const { currentStore, consumeWhatsappPhotoShare } = useApp();
+  const remaining = sharesRemaining(
+    currentStore?.plan,
+    currentStore?.whatsappPhotoShareMonth,
+    currentStore?.whatsappPhotoShareCount,
+  );
   const cover = product.photos[0];
+  let shareHint = "A foto principal do produto vai anexada.";
+  if (!cover?.path) shareHint = "Este produto não tem foto, então só o texto será enviado.";
+  else if (!isPro(currentStore?.plan) && remaining > 0)
+    shareHint = `A foto vai anexada. Restam ${remaining} compartilhamentos com foto este mês no plano gratuito.`;
+  else if (!isPro(currentStore?.plan))
+    shareHint =
+      "Você usou os 10 compartilhamentos com foto deste mês. Agora vai só o texto; no Pro é sem limite.";
   const coverUrl = cover?.url;
 
   async function coverFileUri(): Promise<string | undefined> {
@@ -76,7 +90,11 @@ export function ShareProductModal({ product, isDark, onClose }: Readonly<Props>)
         await sendViaSystem(text);
         return;
       }
-      const url = await coverFileUri();
+      let url: string | undefined;
+      if (cover?.path && (isPro(currentStore?.plan) || remaining > 0)) {
+        const left = await consumeWhatsappPhotoShare();
+        if (left !== 0) url = await coverFileUri();
+      }
       try {
         const result = await nativeShare.shareSingle({
           social: "whatsapp" as never,
@@ -133,9 +151,7 @@ export function ShareProductModal({ product, isDark, onClose }: Readonly<Props>)
             Compartilhar no WhatsApp
           </Text>
           <Text className="mt-2 text-base" style={{ color: colors.muted }}>
-            {cover?.path
-              ? "A foto principal do produto vai anexada. Você pode editar o texto antes de enviar e escolher o contato no WhatsApp."
-              : "Este produto não tem foto, então só o texto será enviado. Você pode editá-lo antes de enviar e escolher o contato no WhatsApp."}
+            {shareHint}
           </Text>
           <TextInput
             accessibilityLabel="Texto da mensagem"

@@ -1,3 +1,5 @@
+import { isPro } from "../lib/plan";
+import { ProNotice } from "../components/ProNotice";
 import { useMemo, useState } from "react";
 import { FlatList, ScrollView, Text, View } from "react-native";
 import { Link2, SlidersHorizontal } from "lucide-react-native";
@@ -241,8 +243,16 @@ function EntryCard({
 }
 
 export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNavigation }>) {
-  const { entries, addEntry, updateEntry, deleteEntry, isDark, isStoreDataReady, isOnline } =
-    useApp();
+  const {
+    entries,
+    addEntry,
+    updateEntry,
+    deleteEntry,
+    isDark,
+    isStoreDataReady,
+    isOnline,
+    currentStore,
+  } = useApp();
   const offline = isOnline === false;
   const colors = getThemeColors(isDark);
   const [open, setOpen] = useState(false);
@@ -264,9 +274,17 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
 
   const hasDateFilter = Boolean(startDate || endDate);
   const hasFilter = hasDateFilter || typeFilter.length > 0;
+  const pro = isPro(currentStore?.plan);
   const filteredEntries = useMemo(
-    () => filterEntries(entries, startDate, endDate, typeFilter),
-    [entries, startDate, endDate, typeFilter],
+    () =>
+      pro
+        ? filterEntries(entries, startDate, endDate, typeFilter)
+        : entries.filter((e) => {
+            const d = new Date(e.date);
+            const n = new Date();
+            return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth();
+          }),
+    [entries, startDate, endDate, typeFilter, pro],
   );
   const filteredSummary = useMemo(() => summarizeEntries(filteredEntries), [filteredEntries]);
   const entryList = useIncrementalList(
@@ -414,6 +432,31 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
     );
   }
 
+  let bottomAction: React.ReactNode = (
+    <ProNotice title="Lançamento manual e filtros são do plano Pro" />
+  );
+  if (open)
+    bottomAction = (
+      <ActionButtonPair
+        primary={{
+          label: "Salvar",
+          onPress: save,
+          disabled: offline && Boolean(editingId),
+          disabledReason: offlineReason(offline && Boolean(editingId)),
+        }}
+        secondary={{ label: "Cancelar", onPress: reset }}
+      />
+    );
+  else if (pro)
+    bottomAction = (
+      <TourTarget tour={tour} step={1}>
+        <ActionButtonPair
+          primary={{ label: "+ Despesa", onPress: () => startNew("expense") }}
+          secondary={{ label: "+ Entrada", onPress: () => startNew("income") }}
+        />
+      </TourTarget>
+    );
+
   return (
     <Screen>
       {/* Cabeçalho fixo: título, resumo do mês e filtros não rolam;
@@ -490,7 +533,7 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
             <MonthSummaryCard summary={monthSummary} />
           </TourTarget>
 
-          {entries.length > 0 && (
+          {pro && entries.length > 0 && (
             <TourTarget tour={tour} step={2}>
               <CollapsibleSection
                 compact
@@ -594,27 +637,7 @@ export function FinanceScreen({ navigation }: Readonly<{ navigation?: BlurNaviga
       )}
 
       {/* Ação primária fixa inferior, padrão das telas de lista. */}
-      <BottomActionBar>
-        {open ? (
-          <ActionButtonPair
-            primary={{
-              label: "Salvar",
-              onPress: save,
-              // Movimentação nova entra na fila offline; editar é online-only.
-              disabled: offline && Boolean(editingId),
-              disabledReason: offlineReason(offline && Boolean(editingId)),
-            }}
-            secondary={{ label: "Cancelar", onPress: reset }}
-          />
-        ) : (
-          <TourTarget tour={tour} step={1}>
-            <ActionButtonPair
-              primary={{ label: "+ Despesa", onPress: () => startNew("expense") }}
-              secondary={{ label: "+ Entrada", onPress: () => startNew("income") }}
-            />
-          </TourTarget>
-        )}
-      </BottomActionBar>
+      <BottomActionBar>{bottomAction}</BottomActionBar>
       {tour.element}
     </Screen>
   );

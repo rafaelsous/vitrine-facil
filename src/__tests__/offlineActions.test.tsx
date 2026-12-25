@@ -40,6 +40,7 @@ const store: Store = {
   catalogWhatsapp: null,
   catalogStockDisplay: "low",
   catalogAvailable: true,
+  plan: "pro" as const,
 };
 
 function setMockApp(extra: Record<string, unknown>) {

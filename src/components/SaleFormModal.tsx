@@ -67,6 +67,7 @@ import {
   type CartItem,
 } from "../lib/saleCart";
 import { errorMessage, notifyError, notifySuccess, notifyWarning } from "../lib/toast";
+import { isPro } from "../lib/plan";
 import { Product, Sale, useApp } from "../store/AppStore";
 import { getThemeColors } from "../theme";
 
@@ -452,19 +453,22 @@ function SaleFormHeader({
   onScanCode: () => void;
 }>) {
   const colors = getThemeColors(isDark);
+  const { currentStore } = useApp();
   return (
     <>
       <Text className="mb-3 text-base" style={{ color: colors.muted }}>
         Toque nos produtos ou leia o código de barras para adicionar à venda (pode ser mais de um)
       </Text>
-      <View className="mb-3">
-        <Button
-          label="Ler código"
-          accessibilityLabel="Ler código de barras para adicionar à venda"
-          secondary
-          onPress={onScanCode}
-        />
-      </View>
+      {isPro(currentStore?.plan) ? (
+        <View className="mb-3">
+          <Button
+            label="Ler código"
+            accessibilityLabel="Ler código de barras para adicionar à venda"
+            secondary
+            onPress={onScanCode}
+          />
+        </View>
+      ) : null}
       <View
         className="mb-3 min-h-[56px] flex-row items-center rounded-3xl border px-4"
         style={{ backgroundColor: colors.surface, borderColor: colors.inputBorder }}

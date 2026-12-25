@@ -24,6 +24,7 @@ import {
 } from "../lib/catalog";
 import { createRequestId } from "../lib/id";
 import { initializeTourForNewAccount } from "../lib/tour";
+import { normalizePlan, type StorePlan } from "../lib/plan";
 import { sortVariantsBySize } from "../lib/sizeOrder";
 import type { ThemePreference } from "../lib/themePreference";
 import { uploadStoreLogo } from "../lib/storeLogo";
@@ -116,6 +117,10 @@ export type Store = {
    * 0011 ainda não aplicada): o app funciona, o catálogo só não liga.
    */
   catalogAvailable?: boolean;
+  /** Plano da loja (migration 0015); sem ela, Pro para não travar ninguém. */
+  plan: StorePlan;
+  whatsappPhotoShareMonth?: string | null;
+  whatsappPhotoShareCount?: number;
   /** Selo visível de pendência (só quando a pendência é real: ver outbox). */
   pending?: boolean;
   /** Há operação na fila para esta loja, mesmo invisível. */
@@ -445,6 +450,7 @@ type AppContextValue = {
   addCustomer: (customer: Omit<Customer, "id">) => Promise<Customer>;
   updateCustomer: (id: string, customer: Omit<Customer, "id">) => Promise<void>;
   deleteCustomer: (id: string) => Promise<void>;
+  consumeWhatsappPhotoShare: () => Promise<number>;
   registerSalePayment: (
     saleId: string,
     amount: number,
@@ -1098,6 +1104,7 @@ async function readSessionCache(userId: string): Promise<SessionCache | undefine
       catalogEnabled: store.catalogEnabled === true,
       catalogWhatsapp: store.catalogWhatsapp ?? null,
       catalogStockDisplay: normalizeCatalogStockDisplay(store.catalogStockDisplay),
+      plan: store.plan ?? "pro",
     }));
     return parsed;
   } catch {
@@ -1398,6 +1405,9 @@ type StoreRow = {
   catalog_enabled?: boolean | null;
   catalog_whatsapp?: string | null;
   catalog_stock_display?: string | null;
+  plan?: string | null;
+  whatsapp_photo_share_month?: string | null;
+  whatsapp_photo_share_count?: number | null;
 };
 
 /**
@@ -1412,9 +1422,14 @@ async function loadMemberStores(
   const query = (columns: string) =>
     supabase.from("store_members").select(`store_id, stores(${columns})`).eq("user_id", userId);
   let response = await query(
-    "id, owner_id, name, logo_path, slug, catalog_enabled, catalog_whatsapp, catalog_stock_display",
+    "id, owner_id, name, logo_path, slug, catalog_enabled, catalog_whatsapp, catalog_stock_display, plan, whatsapp_photo_share_month, whatsapp_photo_share_count",
   );
   let catalogAvailable = true;
+  if (response.error) {
+    response = await query(
+      "id, owner_id, name, logo_path, slug, catalog_enabled, catalog_whatsapp, catalog_stock_display",
+    );
+  }
   if (response.error) {
     response = await query("id, owner_id, name, logo_path");
     catalogAvailable = false;
@@ -1445,6 +1460,9 @@ async function loadUser(userId: string): Promise<{ user?: User; stores: Store[] 
     catalogWhatsapp: store.catalog_whatsapp ?? null,
     catalogStockDisplay: normalizeCatalogStockDisplay(store.catalog_stock_display),
     catalogAvailable: memberStores.catalogAvailable,
+    plan: store.plan === undefined ? "pro" : normalizePlan(store.plan),
+    whatsappPhotoShareMonth: store.whatsapp_photo_share_month ?? null,
+    whatsappPhotoShareCount: store.whatsapp_photo_share_count ?? 0,
   }));
   const storesWithUrls = await Promise.all(
     stores.map(async (store) => {
@@ -3415,6 +3433,26 @@ export function AppProvider({ children }: Readonly<{ children: React.ReactNode }
             createdAt: Date.now(),
           });
         }),
+      consumeWhatsappPhotoShare: async () => {
+        if (!activeStoreId) return 0;
+        const { data, error } = await supabase.rpc("consume_whatsapp_photo_share", {
+          p_store_id: activeStoreId,
+        });
+        if (error) throw error;
+        const remaining = typeof data === "number" ? data : 0;
+        setStores((current) =>
+          current.map((store) =>
+            store.id === activeStoreId && remaining >= 0
+              ? {
+                  ...store,
+                  whatsappPhotoShareMonth: new Date().toISOString().slice(0, 7),
+                  whatsappPhotoShareCount: 10 - remaining,
+                }
+              : store,
+          ),
+        );
+        return remaining;
+      },
       registerSalePayment: (saleId, amount, method) =>
         localFirst("registrar pagamento", async () => {
           if (!activeStoreId || !currentUser) return { remaining: 0, pending: false };

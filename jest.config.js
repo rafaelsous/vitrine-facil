@@ -31,6 +31,7 @@ module.exports = {
     "src/components/SyncStatus.tsx",
     "src/components/CachedImage.tsx",
     "src/components/TourOverlay.tsx",
+    "src/components/ProNotice.tsx",
     "src/theme.ts",
   ],
 };

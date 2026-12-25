@@ -22,6 +22,7 @@ jest.mock("../store/AppStore", () => ({
       catalogWhatsapp: null,
       catalogStockDisplay: "low",
       catalogAvailable: true,
+      plan: "pro" as const,
     },
     stores: [{ id: "s1", userId: "u1", name: "Ana Modas" }],
     products: [

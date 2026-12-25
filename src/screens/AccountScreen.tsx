@@ -31,6 +31,8 @@ import {
   type BlurNavigation,
 } from "../components/UI";
 import { StoreLogoPicker } from "../components/StoreLogoPicker";
+import { isPro, PRO_MESSAGE } from "../lib/plan";
+import { ProNotice } from "../components/ProNotice";
 import { CatalogSection } from "../components/CatalogSection";
 import { TourTarget, useScreenTour, type TourNavigation } from "../components/TourOverlay";
 
@@ -195,7 +197,12 @@ function ExportDataSection({
   }
 
   if (!currentStore) return null;
-
+  if (!isPro(currentStore.plan))
+    return (
+      <CollapsibleSection title="Exportar dados da loja" summary="Plano Pro">
+        <ProNotice title="Exportação é do plano Pro" />
+      </CollapsibleSection>
+    );
   const csvContent = (kind: ExportKind, today: Date) =>
     ({
       produtos: () => productsCsv(products, today, currentStore.name),
@@ -360,6 +367,28 @@ function ExportDataSection({
   );
 }
 
+function CatalogOrNotice(props: {
+  store: NonNullable<ReturnType<typeof useApp>["currentStore"]>;
+  userId?: string;
+  onSave: (settings: never) => Promise<string | undefined>;
+}) {
+  if (!isPro(props.store.plan)) return <ProNotice title="Catálogo por link é do plano Pro" />;
+  return (
+    <CatalogSection
+      key={props.store.id}
+      store={props.store}
+      canEdit={props.userId === props.store.userId}
+      onSave={props.onSave as never}
+    />
+  );
+}
+
+function storeLimitReached(stores: { plan?: string }[], plan?: string) {
+  if (stores.length < 1 || isPro(plan as never)) return false;
+  notifyError(`O plano gratuito tem 1 loja. ${PRO_MESSAGE}`);
+  return true;
+}
+
 export function AccountScreen({
   navigation,
 }: Readonly<{ navigation?: BlurNavigation & TourNavigation }>) {
@@ -417,6 +446,7 @@ export function AccountScreen({
   }, [navigation]);
 
   const startNewStore = () => {
+    if (storeLimitReached(stores, currentStore?.plan)) return;
     resetForm();
     setOpen(true);
     scrollToForm();
@@ -660,10 +690,9 @@ export function AccountScreen({
       {currentStore ? (
         <TourTarget tour={tour} step={1} style={{ marginTop: 24 }}>
           <CollapsibleSection title="Catálogo por link" summary={catalogSummary}>
-            <CatalogSection
-              key={currentStore.id}
+            <CatalogOrNotice
               store={currentStore}
-              canEdit={currentUser?.id === currentStore.userId}
+              userId={currentUser?.id}
               onSave={(settings) => updateCatalogSettings(currentStore.id, settings)}
             />
           </CollapsibleSection>
