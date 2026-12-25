@@ -1,6 +1,11 @@
 /** @type {import('jest').Config} */
 module.exports = {
   preset: "jest-expo",
+  // CI sob carga estoura o padrão de 5s em hooks/testes de componente
+  // que passam isolados (2026-12-25: 5 timeouts, 361 testes verdes).
+  // 30s absorve a lentidão do runner sem mascarar falha real: teste
+  // travado de verdade continua falhando, só demora mais para cair.
+  testTimeout: 30000,
   testMatch: ["**/__tests__/**/*.test.ts?(x)"],
   moduleNameMapper: {
     "^react-native-safe-area-context$": "<rootDir>/jest/mocks/safe-area-context.js",
