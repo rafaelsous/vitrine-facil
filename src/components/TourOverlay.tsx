@@ -350,7 +350,14 @@ function TourOverlay({
   }, [cardNode, index]);
 
   return (
-    <Modal animationType="fade" onRequestClose={onSkip} statusBarTranslucent transparent visible>
+    <Modal
+      animationType="fade"
+      onRequestClose={onSkip}
+      statusBarTranslucent
+      navigationBarTranslucent
+      transparent
+      visible
+    >
       <View
         style={{
           backgroundColor: "rgba(2, 6, 23, 0.55)",

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Modal, Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { StatusBar } from "expo-status-bar";
 import { CalendarDays, ChevronLeft, ChevronRight, X } from "lucide-react-native";
 
 import {
@@ -203,7 +204,15 @@ function CalendarSheet(props: Readonly<CalendarSheetProps>) {
   );
 
   return (
-    <Modal visible={props.visible} transparent animationType="slide" onRequestClose={props.onClose}>
+    <Modal
+      visible={props.visible}
+      transparent
+      animationType="slide"
+      statusBarTranslucent
+      navigationBarTranslucent
+      onRequestClose={props.onClose}
+    >
+      <StatusBar style="light" />
       <View
         style={{ flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(2, 6, 23, 0.55)" }}
       >

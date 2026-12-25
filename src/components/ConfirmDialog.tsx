@@ -43,6 +43,7 @@ export function ConfirmDialogViewport({ isDark }: Readonly<{ isDark: boolean }>)
       animationType="fade"
       onRequestClose={() => finish(false)}
       statusBarTranslucent
+      navigationBarTranslucent
       transparent
       visible
     >

@@ -1,6 +1,7 @@
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { Modal, Pressable, Text, View } from "react-native";
 import { NavigationContext } from "@react-navigation/native";
+import { StatusBar } from "expo-status-bar";
 import { Check, Lock } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -62,7 +63,16 @@ function ProSheet({ feature, onClose }: Readonly<{ feature: ProFeature; onClose:
     onClose();
   };
   return (
-    <Modal transparent visible animationType="slide" onRequestClose={close}>
+    <Modal
+      transparent
+      visible
+      animationType="slide"
+      statusBarTranslucent
+      navigationBarTranslucent
+      onRequestClose={close}
+    >
+      {/* Overlay escuro até o topo: ícones claros e legíveis. */}
+      <StatusBar style="light" />
       <Pressable
         accessibilityLabel="Fechar"
         onPress={close}

@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { FlatList, Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { Barcode, ChevronRight, Minus, Plus, TriangleAlert } from "lucide-react-native";
+import { StatusBar } from "expo-status-bar";
 
 import {
   ActionButtonPair,
@@ -1046,8 +1047,11 @@ export function ProductsScreen({ navigation }: Readonly<{ navigation?: BlurNavig
         visible={variantsOpen}
         transparent
         animationType="slide"
+        statusBarTranslucent
+        navigationBarTranslucent
         onRequestClose={cancelVariants}
       >
+        <StatusBar style="light" />
         <ModalKeyboardContainer
           style={{ justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.45)" }}
         >

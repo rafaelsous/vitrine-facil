@@ -13,7 +13,13 @@ export function ProcessingOverlay({
 }>) {
   const colors = getThemeColors(isDark);
   return (
-    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent>
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      navigationBarTranslucent
+    >
       <View className="flex-1 items-center justify-center bg-black/45 px-8">
         <View
           accessibilityViewIsModal
