@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Redefinir senha — Vitrine Fácil</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --fundo: #ffffff;
+        --texto: #1f2937;
+        --titulo: #5b21b6;
+        --borda: #d1d5db;
+        --botao: #7c3aed;
+        --botao-texto: #ffffff;
+        --erro: #b91c1c;
+        --sucesso: #047857;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --fundo: #111827;
+          --texto: #f3f4f6;
+          --titulo: #c4b5fd;
+          --borda: #4b5563;
+          --erro: #fca5a5;
+          --sucesso: #6ee7b7;
+        }
+      }
+      body {
+        font-family:
+          system-ui,
+          -apple-system,
+          "Segoe UI",
+          Roboto,
+          sans-serif;
+        line-height: 1.6;
+        background: var(--fundo);
+        color: var(--texto);
+        margin: 0;
+        padding: 2rem 1.25rem 3rem;
+      }
+      main {
+        max-width: 26rem;
+        margin: 0 auto;
+      }
+      h1 {
+        color: var(--titulo);
+        font-size: 1.75rem;
+        line-height: 1.25;
+      }
+      label {
+        display: block;
+        font-weight: 600;
+        margin-top: 1.25rem;
+      }
+      input {
+        box-sizing: border-box;
+        width: 100%;
+        margin-top: 0.375rem;
+        padding: 0.75rem;
+        font-size: 1rem;
+        color: var(--texto);
+        background: var(--fundo);
+        border: 1px solid var(--borda);
+        border-radius: 0.75rem;
+      }
+      button {
+        width: 100%;
+        margin-top: 1.5rem;
+        padding: 0.875rem;
+        font-size: 1rem;
+        font-weight: 700;
+        color: var(--botao-texto);
+        background: var(--botao);
+        border: 0;
+        border-radius: 999px;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      .mensagem {
+        min-height: 1.6em;
+        margin-top: 1rem;
+      }
+      .erro {
+        color: var(--erro);
+      }
+      .sucesso {
+        color: var(--sucesso);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Redefinir senha — Vitrine Fácil</h1>
+      <p id="instrucao">Crie uma nova senha para a sua conta do Vitrine Fácil.</p>
+
+      <form id="formulario" hidden>
+        <label for="nova-senha">Nova senha</label>
+        <input id="nova-senha" type="password" autocomplete="new-password" minlength="6" required />
+        <label for="confirmacao">Repita a nova senha</label>
+        <input
+          id="confirmacao"
+          type="password"
+          autocomplete="new-password"
+          minlength="6"
+          required
+        />
+        <button id="salvar" type="submit">Salvar nova senha</button>
+      </form>
+
+      <p id="mensagem" class="mensagem" role="status" aria-live="polite"></p>
+    </main>
+
+    <script src="catalogo-config.js"></script>
+    <script src="redefinir-senha.js"></script>
+  </body>
+</html>
